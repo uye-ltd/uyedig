@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.11.0 (2026-12-19)
+
+### Feat
+
+- **matching**: treat a trailing EP, single, or mixtape as optional and search Discogs releases without a master
+
 ## v0.10.0 (2026-12-19)
 
 ### BREAKING CHANGE
