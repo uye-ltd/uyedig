@@ -20,7 +20,7 @@ from uyedig.core import (
     TagKind,
     Verdict,
     compare,
-    hint_rank,
+    match_rank,
     year_of,
 )
 from uyedig.sources.adapters.itunes.models import Item
@@ -64,7 +64,7 @@ def pick(reference: RecordKey, items: list[Item]) -> Item | None:
     for item in items:
         key = RecordKey(item.artist_name, item.title, item.kind, hints=_hints(item))
         if item.kind is reference.kind and compare(reference, key).verdict is Verdict.MATCH:
-            matching.append((hint_rank(reference.hints, key.hints), item))
+            matching.append((match_rank(reference, key), item))
 
     matching.sort(key=lambda match: match[1].release_date or "9999")
     return max(matching, key=lambda match: match[0], default=((), None))[1]

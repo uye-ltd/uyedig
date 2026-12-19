@@ -199,7 +199,7 @@ class SpotifyAdapter(HttpAdapter):
         results = await self._get(
             models.SearchResults,
             f"{API}search",
-            q=f"{field}:{_quoted(key.title)} artist:{_quoted(key.artist)}",
+            q=f"{field}:{_quoted(key.search_title)} artist:{_quoted(key.artist)}",
             type=str(kind),
             limit=SEARCH_LIMIT,
         )

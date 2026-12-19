@@ -21,6 +21,7 @@ from uyedig.core import (
     compare,
     compare_names,
     hint_rank,
+    match_rank,
     query_hints,
     title_similarity,
 )
@@ -417,3 +418,50 @@ def test_numbered_albums_remain_distinct(wanted: str, offered: str, verdict: Ver
 def test_same_numbered_album_title(left: str, right: str, expected: bool) -> None:
     assert same_numbered_album_title(left, right) is expected
     assert same_numbered_album_title(right, left) is expected
+
+
+@pytest.mark.parametrize(
+    ("wanted", "offered", "kind", "verdict"),
+    [
+        ("Pes", "Pes EP", EntityKind.ALBUM, Verdict.MATCH),
+        ("Cypher Mixtape", "Cypher", EntityKind.ALBUM, Verdict.MATCH),
+        ("Swansong", "Swansong - EP", EntityKind.ALBUM, Verdict.MATCH),
+        ("Safe", "Safe E.P.", EntityKind.ALBUM, Verdict.MATCH),
+        ("Series Vol. 1", "Series Vol. 1 EP", EntityKind.ALBUM, Verdict.MATCH),
+        ("Series Vol. 1", "Series Vol. 2 EP", EntityKind.ALBUM, Verdict.NO_MATCH),
+        ("Pes", "Dom EP", EntityKind.ALBUM, Verdict.NO_MATCH),
+        ("The EP", "The", EntityKind.ALBUM, Verdict.NO_MATCH),
+        ("Pes", "Pes EP", EntityKind.TRACK, Verdict.NO_MATCH),
+    ],
+)
+def test_album_format_word_is_optional(
+    wanted: str, offered: str, kind: EntityKind, verdict: Verdict
+) -> None:
+    left, right = RecordKey("Band", wanted, kind), RecordKey("Band", offered, kind)
+
+    assert compare(left, right).verdict is verdict
+    assert compare(right, left).verdict is verdict
+
+
+def test_match_rank_prefers_the_same_format_word_after_the_hints() -> None:
+    wanted = RecordKey("Band", "Pes EP", EntityKind.ALBUM, hints=Hints(year=2015))
+    same = RecordKey("Band", "Pes E.P.", EntityKind.ALBUM)
+    bare = RecordKey("Band", "Pes", EntityKind.ALBUM)
+    dated = RecordKey("Band", "Pes", EntityKind.ALBUM, hints=Hints(year=2015))
+
+    assert match_rank(wanted, dated) > match_rank(wanted, same) > match_rank(wanted, bare)
+
+
+@pytest.mark.parametrize(
+    ("title", "kind", "expected"),
+    [
+        ("Cypher Mixtape", EntityKind.ALBUM, "Cypher"),
+        ("Swansong - E.P.", EntityKind.ALBUM, "Swansong"),
+        ("The EP", EntityKind.ALBUM, "The EP"),
+        ("EP", EntityKind.ALBUM, "EP"),
+        ("Deep", EntityKind.ALBUM, "Deep"),
+        ("Pes EP", EntityKind.TRACK, "Pes EP"),
+    ],
+)
+def test_search_title(title: str, kind: EntityKind, expected: str) -> None:
+    assert RecordKey("Band", title, kind).search_title == expected

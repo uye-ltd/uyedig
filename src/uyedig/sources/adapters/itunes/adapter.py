@@ -65,7 +65,7 @@ class ItunesAdapter(HttpAdapter):
         entity = "song" if kind is EntityKind.TRACK else "album"
         items = await self._get(
             "search",
-            term=f"{reference.artist} {reference.title}",
+            term=f"{reference.artist} {reference.search_title}",
             media="music",
             entity=entity,
             limit=parse.SEARCH_LIMIT,

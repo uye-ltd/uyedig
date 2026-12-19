@@ -27,7 +27,7 @@ class BeatportAdapter(SearchPageAdapter):
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Track or release search."""
         section = "releases" if key.kind is EntityKind.ALBUM else "tracks"
-        return f"{p.SITE}/search/{section}", {"q": f"{key.artist} {key.title}"}
+        return f"{p.SITE}/search/{section}", {"q": f"{key.artist} {key.search_title}"}
 
     def search_hits(self, content: bytes, url: str) -> list[SearchHit]:
         """Results from the search page's state."""

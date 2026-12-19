@@ -25,7 +25,7 @@ class JunoAdapter(SearchPageAdapter):
 
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Search of every field; results list each release's tracks."""
-        return f"{p.SITE}/search/", {"q[all][]": f"{key.artist} {key.title}"}
+        return f"{p.SITE}/search/", {"q[all][]": f"{key.artist} {key.search_title}"}
 
     def search_hits(self, content: bytes, url: str) -> list[SearchHit]:  # noqa: ARG002 -- results carry their own links
         """Releases and their tracks from the search page."""

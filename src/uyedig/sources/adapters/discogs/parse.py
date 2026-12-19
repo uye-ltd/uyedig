@@ -41,9 +41,9 @@ from uyedig.core import (
     compare,
     compare_names,
     country_name,
-    hint_rank,
     is_self_released,
     is_various,
+    match_rank,
     normalize_barcode,
     normalize_code,
     normalize_text,
@@ -709,7 +709,7 @@ def release_params(reference: RecordKey) -> list[dict[str, str]]:
     The codes are searched each on its own, so a typo in one leaves the others to find it.
     """
     hints = reference.hints
-    record = {"artist": discogs_artist(reference.artist), "release_title": reference.title}
+    record = {"artist": discogs_artist(reference.artist), "release_title": reference.search_title}
     searches = [{"barcode": key} for code in hints.barcodes if (key := _digits(code))]
     searches += [record | {"catno": number} for number in hints.catalog_numbers]
     details = {
@@ -783,7 +783,7 @@ def _matching_results(
             hints=_result_hints(item),
         )
         if compare(reference, key).verdict is Verdict.MATCH:
-            yield item, hint_rank(reference.hints, key.hints)
+            yield item, match_rank(reference, key)
 
 
 def _search_label(name: str) -> str:
@@ -796,8 +796,9 @@ def _search_year(value: str | None) -> str | None:
     return year if year != "0000" and re.fullmatch(r"[0-9]{4}", year) else None
 
 
-# Agreement with the hints, then whether evidence does not rule it out, then that evidence.
-type _ResultScore = tuple[HintRank, bool, tuple[bool, bool, bool]]
+# Agreement with the hints, whether evidence does not rule it out, that evidence, then the
+# format word of the title.
+type _ResultScore = tuple[HintRank, bool, tuple[bool, bool, bool], int]
 
 
 def pick_result(
@@ -840,7 +841,7 @@ def pick_result(
         )
         fits = any(score) or not conflicts
         if fits or reference.hints:
-            ranked[item.id] = ((rank, fits, score), item)
+            ranked[item.id] = ((rank[:-1], fits, score, rank[-1]), item)
 
     if not ranked:
         return None

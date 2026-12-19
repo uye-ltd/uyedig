@@ -426,3 +426,12 @@ def test_release_params_send_discogs_name_of_various_artists() -> None:
     assert p.release_params(key) == [
         {"artist": "Various", "release_title": "Record", "year": "2023"}
     ]
+
+
+def test_album_search_prefers_the_same_format_word_after_the_evidence() -> None:
+    key = RecordKey("Band", "Record", EntityKind.ALBUM)
+    ep = models.SearchResult(id=1, type="master", title="Band - Record EP")
+    record = models.SearchResult(id=2, type="master", title="Band - Record")
+
+    assert p.pick_result(key, [ep, record]) == record
+    assert p.pick_result(key, [ep]) == ep

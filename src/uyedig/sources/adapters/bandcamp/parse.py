@@ -41,8 +41,8 @@ from uyedig.core import (
     compare,
     compare_names,
     fitting_size,
-    hint_rank,
     is_various,
+    match_rank,
     normalize_artist,
     normalize_label,
 )
@@ -607,7 +607,13 @@ def pick_result(
     kind = reference.kind or EntityKind.ALBUM
     compilation = various_album(reference)
     matching = [
-        (hint_rank(reference.hints, _result_hints(result)), result)
+        (
+            match_rank(
+                reference,
+                RecordKey("", result.name, kind, hints=_result_hints(result)),
+            ),
+            result,
+        )
         for result in results
         if result.type == wanted
         and result.item_url_path

@@ -34,8 +34,8 @@ from uyedig.core import (
     Verdict,
     best_hint_rank,
     compare,
-    hint_rank,
     is_various,
+    match_rank,
     query_hints,
     trace,
 )
@@ -118,10 +118,10 @@ def pick_hit(reference: RecordKey, hits: Iterable[SearchHit]) -> SearchHit | Non
     """
     seen: list[dict[str, object]] = []
     best: dict[Verdict, tuple[HintRank, SearchHit]] = {}
-    highest = best_hint_rank(reference.hints)
+    highest = (*best_hint_rank(reference.hints), 1)
     for hit in hits:
         verdict = compare(reference, hit.key).verdict
-        rank = hint_rank(reference.hints, hit.key.hints)
+        rank = match_rank(reference, hit.key)
         entry: dict[str, object] = {
             "url": hit.url,
             "artist": hit.key.artist,

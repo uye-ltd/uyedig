@@ -25,7 +25,7 @@ from uyedig.core import (
     Verdict,
     compare,
     fitting_size,
-    hint_rank,
+    match_rank,
     year_of,
 )
 from uyedig.sources._html import json_ld, parse_html
@@ -176,7 +176,7 @@ def pick(
 ) -> Track | Album | None:
     """Return the search result of the record that fits the hints best, else the first one."""
     matching = [
-        (hint_rank(reference.hints, _hints(item)), item)
+        (match_rank(reference, RecordKey("", item.title, kind, hints=_hints(item))), item)
         for item in items[:MAX_CANDIDATES]
         if matches(reference, item.artist.name, item.title, kind)
     ]

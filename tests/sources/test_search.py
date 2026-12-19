@@ -349,3 +349,11 @@ def test_search_key_carries_the_hints_of_a_track_query() -> None:
 
     assert key is not None
     assert key.hints == Hints(albums=("Record",), duration=200)
+
+
+def test_pick_hit_tells_an_album_from_the_ep_of_the_same_name() -> None:
+    record, ep = album("/record", "Record"), album("/ep", "Record EP")
+
+    assert pick_hit(RecordKey("Band", "Record", EntityKind.ALBUM), [ep, record]) == record
+    assert pick_hit(RecordKey("Band", "Record EP", EntityKind.ALBUM), [record, ep]) == ep
+    assert pick_hit(RecordKey("Band", "Record", EntityKind.ALBUM), [ep]) == ep

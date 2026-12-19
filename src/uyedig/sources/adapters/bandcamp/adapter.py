@@ -37,6 +37,9 @@ SEARCH_API = "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elasti
 SEARCH_PAGE = "https://bandcamp.com/search"
 MOBILE_API = "https://bandcamp.com/api/mobile/24/tralbum_details"
 
+# Words that join artists in a credit; the band may join them in another way.
+_CONNECTOR = re.compile(r"\s+(?:x|&|and)\s+", re.IGNORECASE)
+
 
 class BandcampAdapter(HttpAdapter):
     """Tags, notes, credits, fan texts, recommendations, and previews from Bandcamp pages."""
@@ -314,9 +317,10 @@ def _known_pages(context: LookupContext, kind: EntityKind | None) -> list[str]:
 def _search_text(key: RecordKey) -> str:
     """Words to search for; the autocomplete needs all of them in a result's title or band."""
     if not p.various_album(key):
-        return f"{key.artist} {key.title}"
+        artist = _CONNECTOR.sub(" ", key.artist) if key.kind is EntityKind.ALBUM else key.artist
+        return f"{artist} {key.search_title}"
     # No band is called 'Various Artists': the compilation sits under its label's account.
-    return f"{key.title} {key.hints.labels[0]}" if key.hints.labels else key.title
+    return f"{key.search_title} {key.hints.labels[0]}" if key.hints.labels else key.search_title
 
 
 def _direct_url(key: RecordKey) -> str | None:

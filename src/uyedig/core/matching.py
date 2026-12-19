@@ -57,6 +57,16 @@ _DISTINCT_BRACKET = re.compile(
     r"prelude|version|mix|take|session|recording|demo|\d+|[ivx]+)\b",
 )
 
+# Words that only name the format of an album, as 'Pes EP' and 'Pes' may be one release.
+_FORMAT_SUFFIX = re.compile(r"^(?P<base>.+?)\s+(?:ep|e p|single|mixtape)$")
+_ARTICLES = frozenset({"a", "an", "the"})
+
+# The same suffix in a title as written, with the dash that may set it off.
+_WRITTEN_FORMAT = re.compile(
+    r"^(?P<base>.*\w.*?)(?:\s+[-\u2013\u2014])?\s+(?:e\.?p\.?|single|mixtape)$",
+    re.IGNORECASE,
+)
+
 # Only compare numbering when the rest of the album title agrees. Year suffixes are dates.
 _SERIAL = re.compile(
     r"^(?P<base>.+?)\s+(?P<marker>(?:(?:part|pt|vol|volume|no)\s+)?)"
@@ -153,6 +163,14 @@ class RecordKey:
         key = {"artist": self.artist, "title": self.title, "kind": self.kind, "version": label}
         return key | ({"hints": self.hints.describe()} if self.hints else {})
 
+    @property
+    def search_title(self) -> str:
+        """Title to search for; an album's without a format word its source may leave out."""
+        match = _WRITTEN_FORMAT.match(self.title) if self.kind is EntityKind.ALBUM else None
+        if match is None or normalize_text(match["base"]) in _ARTICLES:
+            return self.title
+        return match["base"]
+
 
 @dataclass(frozen=True, slots=True)
 class NameKey:
@@ -219,17 +237,41 @@ def _title_keys(title: str) -> set[str]:
     return keys
 
 
-def title_similarity(left: str, right: str) -> float:
-    """Compare titles without version markers, featured artists, and alternative titles."""
-    return max(
-        key_similarity(left_key, right_key)
-        for left_key in _title_keys(left)
-        for right_key in _title_keys(right)
+def _without_format(key: str) -> str:
+    """Drop a trailing format word from a normalized album title, unless little else is left."""
+    match = _FORMAT_SUFFIX.match(key)
+    return key if match is None or match["base"] in _ARTICLES else match["base"]
+
+
+def title_similarity(left: str, right: str, *, album: bool = False) -> float:
+    """Compare titles without version markers, featured artists, and alternative titles.
+
+    Album titles also compare without a trailing 'EP', 'Single', or 'Mixtape'.
+    """
+    left_keys, right_keys = _title_keys(left), _title_keys(right)
+    score = max(key_similarity(one, other) for one in left_keys for other in right_keys)
+    if not album:
+        return score
+    bare = (
+        key_similarity(_without_format(one), _without_format(other))
+        for one in left_keys
+        for other in right_keys
     )
+    return max(score, *bare)
+
+
+def _same_format_wording(left: str, right: str) -> bool:
+    """Whether both album titles, or neither, end with a format word such as 'EP'."""
+
+    def named(title: str) -> bool:
+        key = normalize_name(parse_title(title).base)
+        return _without_format(key) != key
+
+    return named(left) == named(right)
 
 
 def _album_serial(title: str) -> tuple[str, int] | None:
-    key = normalize_name(parse_title(title).base)
+    key = _without_format(normalize_name(parse_title(title).base))
     match = _SERIAL.fullmatch(key)
     if match is None:
         return None
@@ -255,8 +297,10 @@ def _serial_conflict(reference: str, candidate: str) -> bool:
     if left is not None and right is not None:
         return left[0] == right[0] and left[1] != right[1]
     if left is not None:
-        return left[0] == normalize_name(parse_title(candidate).base)
-    return right is not None and right[0] == normalize_name(parse_title(reference).base)
+        return left[0] == _without_format(normalize_name(parse_title(candidate).base))
+    return right is not None and right[0] == _without_format(
+        normalize_name(parse_title(reference).base)
+    )
 
 
 def same_version(left: VersionInfo, right: VersionInfo) -> bool:
@@ -279,7 +323,8 @@ def same_version(left: VersionInfo, right: VersionInfo) -> bool:
 def compare(reference: RecordKey, candidate: RecordKey) -> Match:
     """Decide whether a candidate is the reference record, another version of it, or unrelated."""
     artist_score = artist_similarity(reference.artist, candidate.artist)
-    title_score = title_similarity(reference.title, candidate.title)
+    album = EntityKind.ALBUM in (reference.kind, candidate.kind)
+    title_score = title_similarity(reference.title, candidate.title, album=album)
     failed: list[str] = []
     if None not in (reference.kind, candidate.kind) and reference.kind != candidate.kind:
         failed.append("kind")
@@ -287,9 +332,7 @@ def compare(reference: RecordKey, candidate: RecordKey) -> Match:
         failed.append("artist")
     if title_score < TITLE_THRESHOLD:
         failed.append("title")
-    if EntityKind.ALBUM in (reference.kind, candidate.kind) and _serial_conflict(
-        reference.title, candidate.title
-    ):
+    if album and _serial_conflict(reference.title, candidate.title):
         failed.append("release_number")
     if failed:
         verdict = Verdict.NO_MATCH
@@ -408,6 +451,17 @@ def hint_rank(reference: Hints, candidate: Hints) -> HintRank:
 def best_hint_rank(reference: Hints) -> HintRank:
     """Return the rank of a candidate that agrees with every hint of the reference."""
     return hint_rank(reference, reference)
+
+
+def match_rank(reference: RecordKey, candidate: RecordKey) -> HintRank:
+    """Rank a matching record by the hints, then prefer a title with the same format word.
+
+    'Pes' and 'Pes EP' match, but an artist may have released both.
+    """
+    same = reference.kind is not EntityKind.ALBUM or _same_format_wording(
+        reference.title, candidate.title
+    )
+    return (*hint_rank(reference.hints, candidate.hints), int(same))
 
 
 def name_similarity(left: str, right: str, kind: EntityKind) -> float:

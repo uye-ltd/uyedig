@@ -19,7 +19,7 @@ class BoomkatAdapter(SearchPageAdapter):
 
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Search Boomkat by artist and title."""
-        return "https://boomkat.com/search", {"q": f"{key.artist} {key.title}"}
+        return "https://boomkat.com/search", {"q": f"{key.artist} {key.search_title}"}
 
     def search_hits(self, content: bytes, url: str) -> list[SearchHit]:  # noqa: ARG002 -- relative links
         """Read the listed releases."""

@@ -382,14 +382,17 @@ class DiscogsAdapter(HttpAdapter):
         if key.kind is EntityKind.TRACK:
             params |= {"track": key.title, "type": "release"}
         else:
-            params |= {"release_title": key.title, "type": "master"}
+            params |= {"release_title": key.search_title, "type": "master"}
 
-        identity = context.identity
-        found = p.pick_result(
-            key,
-            (await self._get(models.Search, "database/search", **params)).results,
-            identity if isinstance(identity, RecordIdentity) else None,
-        )
+        identity = context.identity if isinstance(context.identity, RecordIdentity) else None
+        results = (await self._get(models.Search, "database/search", **params)).results
+        found = p.pick_result(key, results, identity)
+
+        # Discogs makes a master only for several versions, so a lone release has none.
+        if found is None and key.kind is not EntityKind.TRACK:
+            params["type"] = "release"
+            results = (await self._get(models.Search, "database/search", **params)).results
+            found = p.pick_result(key, results, identity)
 
         if found is None:
             return None

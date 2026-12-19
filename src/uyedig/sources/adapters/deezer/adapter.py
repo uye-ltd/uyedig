@@ -168,7 +168,7 @@ class DeezerAdapter(HttpAdapter):
     async def _api_search(self, key: RecordKey, kind: EntityKind, size: int | None) -> Partial:
         """Search and read the canonical answer of the best matching result."""
         name = "album" if kind is EntityKind.ALBUM else "track"
-        query = f"{key.artist} {key.title}"
+        query = f"{key.artist} {key.search_title}"
         results: models.TrackSearch | models.AlbumSearch
         if kind is EntityKind.ALBUM:
             results = await self._get(models.AlbumSearch, f"/search/{name}", q=query)
@@ -188,7 +188,7 @@ class DeezerAdapter(HttpAdapter):
     async def _search(self, key: RecordKey, kind: EntityKind) -> Partial:
         name = "album" if kind is EntityKind.ALBUM else "track"
         response = await self.page_client.get(
-            f"{parse.SITE}/search/{quote(f'{key.artist} {key.title}')}/{name}",
+            f"{parse.SITE}/search/{quote(f'{key.artist} {key.search_title}')}/{name}",
         )
         document = parse_html(response.content)
         urls = []

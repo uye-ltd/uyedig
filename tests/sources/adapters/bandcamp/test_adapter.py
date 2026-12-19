@@ -20,6 +20,7 @@ from uyedig.core import (
     Query,
     RecordCandidate,
     RecordIdentity,
+    RecordKey,
     RelationKind,
     SourceError,
     UnresolvedQuery,
@@ -28,7 +29,12 @@ from uyedig.core import (
 from uyedig.sources import LookupConfig, parse_query
 from uyedig.sources._http import HttpResources
 from uyedig.sources.adapters.bandcamp import BandcampAdapter
-from uyedig.sources.adapters.bandcamp.adapter import MOBILE_API, SEARCH_API, SEARCH_PAGE
+from uyedig.sources.adapters.bandcamp.adapter import (
+    MOBILE_API,
+    SEARCH_API,
+    SEARCH_PAGE,
+    _search_text,
+)
 
 ALBUM = "https://band.bandcamp.com/album/record"
 TRACK = "https://band.bandcamp.com/track/song"
@@ -522,3 +528,17 @@ async def test_autocomplete_stays_on_httpx_while_pages_use_trawl() -> None:
     assert "hosts" not in scrape
     assert isinstance(partial.candidate, RecordCandidate)
     assert [label.name for label in partial.candidate.labels] == ["Label"]
+
+
+@pytest.mark.parametrize(
+    ("artist", "title", "kind", "expected"),
+    [
+        ("One x Two", "Waves EP", EntityKind.ALBUM, "One Two Waves"),
+        ("One & Two", "Waves", EntityKind.ALBUM, "One Two Waves"),
+        ("One & Two", "Waves EP", EntityKind.TRACK, "One & Two Waves EP"),
+    ],
+)
+def test_search_text_leaves_out_optional_words(
+    artist: str, title: str, kind: EntityKind, expected: str
+) -> None:
+    assert _search_text(RecordKey(artist, title, kind)) == expected

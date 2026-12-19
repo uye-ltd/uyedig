@@ -962,3 +962,17 @@ async def test_master_search_sends_discogs_name_of_various_artists() -> None:
 
     assert sent[0]["artist"] == "Various"
     await adapter.aclose()
+
+
+@pytest.mark.asyncio
+async def test_album_without_a_master_is_found_among_releases() -> None:
+    query = AlbumQuery(artist="Band", title="Record Mixtape")
+    lone = {"id": 20, "type": "release", "title": "Band - Record"}
+
+    candidate, asked = await hinted_search(query, [[], [lone]])
+
+    assert candidate.ids[IdKind.DISCOGS_RELEASE] == "20"
+    assert [(params["type"], params["release_title"]) for params in asked] == [
+        ("master", "Record"),
+        ("release", "Record"),
+    ]
