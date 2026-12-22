@@ -7,13 +7,14 @@ from uyedig.core import (
     RecordCandidate,
     RecordKey,
     Scope,
+    SourceError,
     Text,
     TextKind,
     Verdict,
     compare,
 )
 from uyedig.sources._html import parse_html, text_of
-from uyedig.sources.adapters.ra.models import Review
+from uyedig.sources.adapters.ra.models import Response, Review
 
 _REVIEW_ID = re.compile(r"^/reviews/(\d+)/?$")
 QUERY = """query UYEDIG_REVIEW($id: ID!) {
@@ -33,6 +34,16 @@ SEARCH_QUERY = """query UYEDIG_SEARCH($term: String!) {
 
 def _html_text(value: str | None) -> str | None:
     return text_of(parse_html(value).body) if value is not None else None
+
+
+def check(content: bytes, url: str) -> None:
+    """Raise for an unreadable answer or one that reports GraphQL errors."""
+    try:
+        root = Response.model_validate_json(content)
+    except ValueError as error:
+        raise SourceError("invalid Resident Advisor GraphQL response", url=url) from error
+    if root.errors:
+        raise SourceError("Resident Advisor GraphQL returned errors", url=url)
 
 
 def review_id(url: str) -> str | None:

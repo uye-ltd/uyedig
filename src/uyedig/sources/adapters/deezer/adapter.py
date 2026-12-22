@@ -1,3 +1,4 @@
+import functools
 from collections.abc import Awaitable, Callable, Mapping
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -181,8 +182,9 @@ class DeezerAdapter(HttpAdapter):
 
     async def _get[M: models.ApiModel](self, model: type[M], path: str, **params: str) -> M:
         """Read an API answer as `model`, raising for the error it may report instead."""
-        response = await self.client.get(f"{parse.API}{path}", params=params or None)
-        parse.api_error(response.content, url=response.url)
+        response = await self.client.get_page(
+            f"{parse.API}{path}", parse.api_error, params=params or None
+        )
         return model.model_validate_json(response.content)
 
     async def _search(self, key: RecordKey, kind: EntityKind) -> Partial:
@@ -213,13 +215,9 @@ class DeezerAdapter(HttpAdapter):
         raise NotFoundError(f"no matching Deezer {name}", url=response.url)
 
     async def _page(self, url: str, kind: EntityKind) -> Partial:
-        response = await self.page_client.get(url)
-        match = parse.PATH.match(urlsplit(response.url).path)
-        if match is None or match.group(1) != kind.value:
-            raise NotFoundError("Deezer page has the wrong record kind", url=response.url)
-        data = parse.page_data(response.content, kind)
-        if data is None:
-            raise SourceError("Deezer page has no record data", url=response.url)
+        check = functools.partial(parse.record_data, kind=kind)
+        response = await self.page_client.get_page(url, check)
+        item_id, data = check(response.content, response.url)
         if kind is EntityKind.ALBUM:
-            return parse.album_partial(parse.album_from_state(data, match.group(2), response.url))
-        return parse.track_partial(parse.track_from_state(data, match.group(2), response.url))
+            return parse.album_partial(parse.album_from_state(data, item_id, response.url))
+        return parse.track_partial(parse.track_from_state(data, item_id, response.url))

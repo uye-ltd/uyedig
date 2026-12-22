@@ -2,6 +2,8 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 
+from pydantic import ValidationError
+
 from uyedig.core import (
     ArtistCandidate,
     Entity,
@@ -47,7 +49,10 @@ _PARAGRAPHS = re.compile(r"\n\s*\n")
 
 def check(content: bytes, url: str) -> None:
     """Raise for an error Last.fm reports in the response body."""
-    envelope = models.Envelope.model_validate_json(content)
+    try:
+        envelope = models.Envelope.model_validate_json(content)
+    except ValidationError:
+        raise SourceError("invalid Last.fm response", url=url) from None
     if envelope.error is None:
         return
     if envelope.error == _NOT_FOUND:

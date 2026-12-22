@@ -74,8 +74,7 @@ class LastfmAdapter(HttpAdapter):
 
     async def _call[M: models.ApiModel](self, model: type[M], method: str, **params: str) -> M:
         query = {"method": method, **params, "api_key": self._key or "", "format": "json"}
-        response = await self.client.get(API, params=query)
-        p.check(response.content, response.url)
+        response = await self.client.get_page(API, p.check, params=query)
         return model.model_validate_json(response.content)
 
     @property

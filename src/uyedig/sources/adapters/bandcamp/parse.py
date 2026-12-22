@@ -32,6 +32,7 @@ from uyedig.core import (
     Relation,
     RelationKind,
     Scope,
+    SourceError,
     Tag,
     TagKind,
     Text,
@@ -377,6 +378,14 @@ def page_record(page: Page) -> Record | None:
     )
 
 
+def release_record(content: bytes, url: str) -> Record:
+    """Read a release or track page; raise when it has no release data."""
+    record = page_record(read_page(content, url))
+    if record is None:
+        raise SourceError("the page has no release data", url=url)
+    return record
+
+
 def details_record(details: models.MobileDetails) -> Record:
     """Describe a release or track from the mobile API."""
     url = details.bandcamp_url or ""
@@ -633,6 +642,14 @@ def track_url(record: Record, reference: RecordKey) -> str | None:
         if track.title_link and matches(reference, artist, track.title, EntityKind.TRACK):
             return urljoin(record.url, track.title_link)
     return None
+
+
+def autocomplete_results(content: bytes, url: str) -> list[models.SearchResult]:
+    """Read the answer of the search endpoint; raise when it is not one."""
+    try:
+        return models.SearchResponse.model_validate_json(content).auto.results
+    except ValueError as error:
+        raise SourceError("invalid Bandcamp autocomplete response", url=url) from error
 
 
 def html_search(content: bytes) -> list[models.SearchResult]:

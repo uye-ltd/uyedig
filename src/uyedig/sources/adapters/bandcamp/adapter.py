@@ -237,11 +237,8 @@ class BandcampAdapter(HttpAdapter):
         return record, details
 
     async def _page(self, url: str) -> p.Record:
-        response = await self.client.get(p.page_url(url))
-        record = p.page_record(p.read_page(response.content, response.url))
-        if record is None:
-            raise SourceError("the page has no release data", url=response.url)
-        return record
+        response = await self.client.get_page(p.page_url(url), p.release_record)
+        return p.release_record(response.content, response.url)
 
     async def _details(
         self,
@@ -285,11 +282,9 @@ class BandcampAdapter(HttpAdapter):
             SEARCH_API,
             headers={"content-type": "application/json", "accept": "application/json"},
             body=json.dumps(body).encode(),
+            page_check=p.autocomplete_results,
         )
-        try:
-            return models.SearchResponse.model_validate_json(response.content).auto.results
-        except ValueError as error:
-            raise SourceError("invalid Bandcamp autocomplete response", url=response.url) from error
+        return p.autocomplete_results(response.content, response.url)
 
     async def _label_releases(self, record: p.Record) -> list[Relation]:
         """List the label's other releases when the release is sold from the label's account."""

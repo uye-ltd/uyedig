@@ -59,7 +59,7 @@ from uyedig.sources.config import (
 logger = logging.getLogger(__name__)
 
 type Authorization = Callable[[], Awaitable[Mapping[str, str]]]
-type PageCheck = Callable[[bytes, str], None]
+type PageCheck = Callable[[bytes, str], object]
 
 _request_guard: ContextVar[Callable[[str], None] | None] = ContextVar(
     "uyedig_request_guard", default=None
@@ -95,6 +95,7 @@ _BLOCKED_HEADER = "x-uyedig-blocked"
 # Header of that entry naming the route the page was refused on; a block on another
 # route, such as before switching a source to 'direct', does not apply.
 _ROUTE_HEADER = "x-uyedig-route"
+_NOT_FOUND_HEADER = "x-uyedig-not-found"
 _TOO_MANY_REQUESTS = 429
 
 # Length of the body excerpt traced for a refusal that names no known protection.
@@ -423,9 +424,11 @@ class HttpClient:
             authorize=authorize,
         )
 
-    async def get_page(self, url: str, check: PageCheck | None) -> Response:
-        """Get a whole page and verify its body before it can enter the cache."""
-        return await self.request("GET", url, page_check=check)
+    async def get_page(
+        self, url: str, check: PageCheck | None, *, params: Mapping[str, str] | None = None
+    ) -> Response:
+        """Get a whole page or answer and verify its body before it can enter the cache."""
+        return await self.request("GET", url, params=params, page_check=check)
 
     async def request(  # noqa: PLR0913 -- the parts of one HTTP call
         self,
@@ -646,8 +649,10 @@ class HttpClient:
     ) -> Response:
         try:
             _check_page(response, page_check)
-        except NotFoundError:
-            response = replace(response, status=_NOT_FOUND)
+        except NotFoundError as error:
+            # Kept with the cached response, so a later hit reports the same reason.
+            headers = {**response.headers, _NOT_FOUND_HEADER: str(error)}
+            response = replace(response, status=_NOT_FOUND, headers=headers)
         except RateLimitedError as error:
             host = urlsplit(request.url).hostname or ""
             retry_at = await self._store_rate_limit(host, response, share_request_host=True)
@@ -660,7 +665,8 @@ class HttpClient:
         if response.ok:
             return response
         if response.status == _NOT_FOUND:
-            raise NotFoundError("not found", url=response.url)
+            reason = response.headers.get(_NOT_FOUND_HEADER, "not found")
+            raise NotFoundError(reason, url=response.url)
         if response.status == _TOO_MANY_REQUESTS:
             raise RateLimitedError(
                 "too many requests",

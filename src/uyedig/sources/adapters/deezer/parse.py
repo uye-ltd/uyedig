@@ -2,6 +2,9 @@ import json
 import re
 from collections.abc import Sequence
 from typing import cast
+from urllib.parse import urlsplit
+
+from pydantic import ValidationError
 
 from uyedig.core import (
     Artwork,
@@ -200,7 +203,10 @@ def api_error(content: bytes, url: str | None = None) -> None:
     `DataException` is the API's honest answer that it knows no such record; any other
     error type is a failure of the source.
     """
-    body = ErrorBody.model_validate_json(content)
+    try:
+        body = ErrorBody.model_validate_json(content)
+    except ValidationError:
+        raise SourceError("invalid Deezer API response", url=url) from None
     if body.error is None:
         return
     if body.error.type == "DataException":
@@ -230,6 +236,17 @@ def page_data(content: bytes, kind: EntityKind) -> dict[str, object] | None:
                 return cast(dict[str, object], state["DATA"])
     schema = "MusicAlbum" if kind is EntityKind.ALBUM else "MusicRecording"
     return next(iter(json_ld(document, schema)), None)
+
+
+def record_data(content: bytes, url: str, kind: EntityKind) -> tuple[str, dict[str, object]]:
+    """Read the id and state of a record page; raise when it is not a page of that record."""
+    match = PATH.match(urlsplit(url).path)
+    if match is None or match.group(1) != kind.value:
+        raise NotFoundError("Deezer page has the wrong record kind", url=url)
+    data = page_data(content, kind)
+    if data is None:
+        raise SourceError("Deezer page has no record data", url=url)
+    return match.group(2), data
 
 
 def _value(data: dict[str, object], *names: str) -> str | None:

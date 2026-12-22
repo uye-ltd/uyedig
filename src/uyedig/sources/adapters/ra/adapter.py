@@ -10,7 +10,6 @@ from uyedig.core import (
     Query,
     RecordCandidate,
     RecordKey,
-    SourceError,
     SourceGroup,
     Text,
     Verdict,
@@ -50,17 +49,9 @@ class ResidentAdvisorAdapter(HttpAdapter):
             "https://ra.co/graphql",
             headers={"content-type": "application/json"},
             body=payload,
+            page_check=parse.check,
         )
-        try:
-            root = models.Response.model_validate_json(response.content)
-        except ValueError as error:
-            raise SourceError(
-                "invalid Resident Advisor GraphQL response",
-                url=response.url,
-            ) from error
-        if root.errors:
-            raise SourceError("Resident Advisor GraphQL returned errors", url=response.url)
-        return root.data
+        return models.Response.model_validate_json(response.content).data
 
     async def _search_url(self, key: RecordKey) -> str | None:
         data = await self._graphql(
