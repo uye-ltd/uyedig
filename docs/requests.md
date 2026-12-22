@@ -126,12 +126,17 @@ and request trimming then produce the ordinary dossier.
 When a host returns HTTP 429 with a valid `Retry-After`, Uyedig saves the
 deadline in the response cache's SQLite file. Clients using the same file
 share that deadline, including across batch runs and resumed lookups. Cache
-hits still work. Requests for an affected host fail before sending with
-`RateLimitedError` and the message `asked to wait N s`, exposed as a
-`rate_limited` error reason in the dossier.
+hits still work. Requests for an affected host wait until the deadline passes
+when the wait is at most `http.max_retry_wait` (60 s) and fits in the time the
+source has left. If another request extends the window meanwhile, they wait
+again, up to about `http.max_retry_wait` in total. Otherwise they fail at once,
+before sending, with `RateLimitedError`, the message `asked to wait N s`, and
+the deadline in `retry_at`. The dossier reports this as a `rate_limited` error.
 
-Short windows are saved too. The request that receives the 429 can still
-retry under its usual retry policy. After a deadline passes, requests can
+The request that receives the 429 retries under its usual retry policy, within
+the same two limits. When the wait before a retry after a 5xx or network error
+does not fit in the source's remaining time, the source reports that error at
+once instead of a timeout. After a deadline passes, requests can
 proceed and the first HTTP success clears the expired window. Windows are
 per hostname, so Spotify's API and token endpoint have separate windows.
 The check applies to URLs requested by Uyedig. Transports handle their own

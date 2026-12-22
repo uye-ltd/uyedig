@@ -27,6 +27,7 @@ from uyedig.core import (
     TextKind,
     merge,
 )
+from uyedig.core.deadline import adapter_deadline
 from uyedig.sources import LookupConfig, parse_query
 from uyedig.sources._http import HttpResources, Request, Response, ResponseCache, cache_key
 from uyedig.sources.adapters.wikipedia import WikipediaAdapter
@@ -476,8 +477,9 @@ async def test_cirrussearch_error_is_retried_after_the_cooldown(
         deadline = now + timedelta(seconds=int(retry_after or "120"))
         assert failure.value.retry_at == deadline
         assert await cache.rate_limit_deadline("www.wikidata.org") == deadline.timestamp()
-        with pytest.raises(RateLimitedError):
-            await adapter._search_ids("Record")
+        async with adapter_deadline(20):  # shorter than either cooldown
+            with pytest.raises(RateLimitedError):
+                await adapter._search_ids("Record")
         assert len(requests) == 1
 
         # The old response has not expired, but the client must bypass it.

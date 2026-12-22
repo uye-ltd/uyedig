@@ -113,7 +113,7 @@ Genius song lyrics appear as a full `lyrics` text with `work` scope when the pag
 | `failed` | Unexpected response or exception (logged with its traceback) |
 | `timeout` | The source, or one of its requests, ran out of the source's `timeout` or `adapter_timeout` (`--timeout`) |
 | `blocked` | Bot protection refused the page after the escalation ladder; `(cached)` when the refusal is remembered from an earlier run |
-| `rate_limited` | The source kept answering 429 beyond `http.max_retry_wait` |
+| `rate_limited` | The source kept answering 429, or asked to wait longer than `http.max_retry_wait` or the time it had left; `retry_at` says when to try again, if known |
 | `not_found` | The source has no such record |
 | `no_match` | The source found something, but not this record |
 | `unsupported` | No selected source looks up records of the query's kind; its `source` is `uyedig` |

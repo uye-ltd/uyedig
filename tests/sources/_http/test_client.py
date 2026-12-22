@@ -1,11 +1,12 @@
 import asyncio
 import contextlib
 import random
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ from uyedig.core import (
     NotFoundError,
     RateLimitedError,
     SourceError,
+    adapter_time_left,
 )
 from uyedig.core.deadline import adapter_deadline
 from uyedig.sources import (
@@ -595,10 +597,249 @@ async def test_short_window_is_stored_even_when_retries_are_disabled(tmp_path: P
         with pytest.raises(RateLimitedError, match="too many requests"):
             await client.get(URL)
         assert await setup.cache.rate_limit_deadline("api.example.org") == NOW.timestamp() + 7
-        with pytest.raises(RateLimitedError, match=r"^asked to wait 7 s$"):
+        assert not setup.time.sleeps
+        with pytest.raises(RateLimitedError, match="too many requests"):
             await client.get(URL)
     setup.cache.close()
+    assert setup.time.sleeps == [7.0]
+    assert len(setup.server.requests) == 2
+
+
+@dataclass
+class GatedTime(FakeTime):
+    """Fake time whose first sleep lasts until the gate opens; it does not advance the clock."""
+
+    asleep: asyncio.Event = field(default_factory=asyncio.Event)
+    gate: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def sleep(self, seconds: float) -> None:
+        if self.asleep.is_set():
+            await super().sleep(seconds)
+            return
+        self.asleep.set()
+        await self.gate.wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_parallel_requests_wait_out_a_short_window(tmp_path: Path, cached: bool) -> None:
+    time = GatedTime()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if time.now < 1001:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, text="ok")
+
+    cache = ResponseCache(tmp_path / "cache.sqlite") if cached else None
+    setup = Setup(Server([]), time=time, cache=cache)
+    setup.resources = HttpResources(
+        limiters=HostLimiters(clock=time.clock, sleep=time.sleep),
+        cache=cache,
+        transport=httpx.MockTransport(respond),
+        sleep=time.sleep,
+        now=time.utcnow,
+    )
+    async with setup.client() as client:
+        first = asyncio.create_task(client.get(URL))
+        await time.asleep.wait()
+        others = await asyncio.gather(
+            *(client.get(f"{URL}/{number}") for number in range(3)), return_exceptions=True
+        )
+        time.gate.set()
+        results = [await first, *others]
+    if cache is not None:
+        cache.close()
+
+    assert [getattr(result, "text", result) for result in results] == ["ok"] * 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("extension", "sleeps"), [(5.0, [5.0, 5.0]), (40.0, [40.0])], ids=["short", "too long"]
+)
+async def test_an_extended_window_is_waited_out_within_max_retry_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extension: float, sleeps: list[float]
+) -> None:
+    setup = Setup(Server([httpx.Response(200, text="ok")]))
+    cache = setup.cache = ResponseCache(tmp_path / "cache.sqlite")
+    fake_sleep = setup.time.sleep
+
+    async def sleep(seconds: float) -> None:
+        await fake_sleep(seconds)
+        if len(setup.time.sleeps) == 1:
+            await cache.extend_rate_limit(
+                "api.example.org", setup.time.utcnow().timestamp() + extension
+            )
+
+    monkeypatch.setattr(setup.time, "sleep", sleep)
+    await cache.extend_rate_limit("api.example.org", NOW.timestamp() + extension)
+    async with setup.client() as client:
+        if len(sleeps) == 1:
+            with pytest.raises(RateLimitedError, match=r"^asked to wait 40 s$") as raised:
+                await client.get(URL)
+            assert raised.value.retry_at == NOW + timedelta(seconds=80)
+        else:
+            assert (await client.get(URL)).text == "ok"
+    cache.close()
+
+    assert setup.time.sleeps == sleeps
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_a_rate_limit_longer_than_the_adapter_budget_is_reported_at_once(
+    tmp_path: Path, cached: bool
+) -> None:
+    setup = Setup(Server([httpx.Response(429, headers={"Retry-After": "7"})]))
+    setup.cache = ResponseCache(tmp_path / "cache.sqlite") if cached else None
+    async with setup.client() as client, adapter_deadline(5):
+        for _ in range(2):
+            with pytest.raises(RateLimitedError, match=r"^asked to wait 7 s$") as raised:
+                await client.get(URL)
+            assert raised.value.retry_at == setup.time.utcnow() + timedelta(seconds=7)
+    if setup.cache is not None:
+        setup.cache.close()
+
+    assert 7.0 not in setup.time.sleeps
+    assert len(setup.server.requests) == (1 if cached else 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "error", "message"),
+    [
+        (httpx.Response(503, headers={"Retry-After": "7"}), SourceError, "HTTP 503"),
+        (httpx.Response(502), SourceError, "HTTP 502"),
+        (httpx.Response(429), RateLimitedError, "too many requests"),
+        (httpx.ConnectError("refused"), TransportError, "refused"),
+    ],
+)
+async def test_a_retry_that_does_not_fit_the_adapter_budget_reports_the_original_error(
+    answer: httpx.Response | Exception, error: type[SourceError], message: str
+) -> None:
+    setup = Setup(Server([answer]), http={"retry_base": 30.0})
+    async with setup.client() as client, adapter_deadline(5):
+        with pytest.raises(error, match=message) as raised:
+            await client.get(URL)
+
+    assert type(raised.value) is error
+    assert not setup.time.sleeps
     assert len(setup.server.requests) == 1
+
+
+class Slot(asyncio.Semaphore):
+    """One remote HTML slot that reports when a request queues for it."""
+
+    def __init__(self) -> None:
+        super().__init__(1)
+        self.queued = asyncio.Event()
+
+    async def acquire(self) -> Literal[True]:
+        if self.locked():
+            self.queued.set()
+        return await super().acquire()
+
+
+def remote_client(
+    handle: Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
+    resources: HttpResources,
+) -> HttpClient:
+    """Return a client that reads pages through FlareSolverr only."""
+    resources.transport = httpx.MockTransport(handle)
+    config = LookupConfig.model_validate(
+        {
+            "http": {"browser_backend": "flaresolverr", "flaresolverr_url": "http://solver/v1"},
+            "sources": {"bandcamp": {"html_transports": ["browser"]}},
+        }
+    )
+    return HttpClient(
+        ClientSpec("bandcamp", Profile.BROWSER), config.client_settings("bandcamp"), resources
+    )
+
+
+def solved() -> httpx.Response:
+    solution = {"url": URL, "status": 200, "response": "<html>ok</html>"}
+    return httpx.Response(200, json={"status": "ok", "solution": solution})
+
+
+@pytest.mark.asyncio
+async def test_queueing_for_a_remote_slot_does_not_spend_the_adapter_budget() -> None:
+    left: list[float | None] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        left.append(adapter_time_left())
+        return solved()
+
+    slot = Slot()
+    resources = HttpResources(remote_html_slots=slot)
+    async with remote_client(handle, resources) as client, adapter_deadline(10):
+        async with slot:
+            task = asyncio.create_task(client.get(URL))
+            await slot.queued.wait()
+            assert adapter_time_left() is None
+        assert (await task).ok
+
+    [during_fetch] = left
+    assert during_fetch is not None
+    assert not slot.locked()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_request_gives_its_remote_slot_back() -> None:
+    fetching = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        fetching.set()
+        await asyncio.Event().wait()
+        return solved()
+
+    slot = Slot()
+    resources = HttpResources(remote_html_slots=slot)
+    async with remote_client(handle, resources) as client, adapter_deadline(10):
+        async with slot:
+            queued = asyncio.create_task(client.get(URL))
+            await slot.queued.wait()
+            assert adapter_time_left() is None
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+            assert adapter_time_left() is not None
+        assert not slot.locked()
+
+        active = asyncio.create_task(client.get(URL))
+        await fetching.wait()
+        active.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await active
+
+    assert not slot.locked()
+
+
+@pytest.mark.asyncio
+async def test_a_window_found_after_queueing_is_waited_out_without_the_slot(tmp_path: Path) -> None:
+    time = FakeTime()
+    slot = Slot()
+    held: list[bool] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        return solved()
+
+    async def sleep(seconds: float) -> None:
+        held.append(slot.locked())
+        await time.sleep(seconds)
+
+    with contextlib.closing(ResponseCache(tmp_path / "cache.sqlite")) as cache:
+        resources = HttpResources(cache=cache, sleep=sleep, now=time.utcnow, remote_html_slots=slot)
+        async with remote_client(handle, resources) as client, adapter_deadline(10):
+            async with slot:
+                task = asyncio.create_task(client.get(URL))
+                await slot.queued.wait()
+                assert adapter_time_left() is None
+                await cache.extend_rate_limit("api.example.org", NOW.timestamp() + 7)
+            assert (await task).ok
+
+    assert held == [False]
+    assert time.sleeps == [7.0]
 
 
 @pytest.mark.asyncio

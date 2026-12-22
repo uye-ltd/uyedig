@@ -5,8 +5,8 @@ import logging
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -24,6 +24,8 @@ from uyedig.core import (
     RateLimitedError,
     SourceError,
     TraceEvent,
+    adapter_time_left,
+    pause_adapter_timeout,
     trace,
 )
 from uyedig.sources._http.browser import BrowserFetcher
@@ -97,6 +99,13 @@ _BLOCKED_HEADER = "x-uyedig-blocked"
 _ROUTE_HEADER = "x-uyedig-route"
 _NOT_FOUND_HEADER = "x-uyedig-not-found"
 _TOO_MANY_REQUESTS = 429
+
+# Seconds that repeated waits for one rate limit may exceed `max_retry_wait`: the wall clock
+# of the window and the loop clock of the sleep can disagree about when it ends.
+_CLOCK_SLACK = 1.0
+
+# Pages that TRAWL or FlareSolverr fetch at once for all lookups of a client.
+_REMOTE_HTML_SLOTS = 2
 
 # Length of the body excerpt traced for a refusal that names no known protection.
 _SNIPPET_CHARS = 160
@@ -244,7 +253,9 @@ class HttpResources:
     now: Callable[[], datetime] = _utcnow
     rng: random.Random = field(default_factory=random.Random)
     sessions: BrowserSessions = field(default_factory=BrowserSessions)
-    remote_html_slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+    remote_html_slots: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(_REMOTE_HTML_SLOTS)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +288,11 @@ def _error_details(error: SourceError) -> dict[str, object]:
     if isinstance(error, RateLimitedError) and error.retry_at is not None:
         details["retry_at"] = error.retry_at.isoformat()
     return details
+
+
+def _exceeds_adapter_time(delay: float) -> bool:
+    left = adapter_time_left()
+    return left is not None and delay > left
 
 
 class HttpClient:
@@ -591,7 +607,7 @@ class HttpClient:
         key = cache_key(self.spec.source, request, self.spec.secret_params)
         if authorize is not None:
             self._check_request_guard()
-            await self._check_rate_limit(request, urlsplit(request.url).hostname or "")
+            await self._wait_for_rate_limit(request, urlsplit(request.url).hostname or "")
             authorization = await authorize()
             request = replace(request, headers=(*request.headers, *authorization.items()))
 
@@ -685,22 +701,39 @@ class HttpClient:
         if (guard := _request_guard.get()) is not None:
             guard(self.spec.source)
 
-    async def _check_rate_limit(self, request: Request, host: str) -> float | None:
+    async def _rate_limit(self, host: str) -> tuple[float | None, float]:
+        """Return the host's stored deadline, if any, and the seconds until it passes."""
         cache = self._resources.cache
-        if cache is None:
-            return None
-        deadline = await cache.rate_limit_deadline(host)
-        if deadline is not None:
-            remaining = deadline - self._resources.now().timestamp()
-            if remaining > 0:
-                safe_url = redact(request.full_url, self.spec.secret_params)
+        deadline = None if cache is None else await cache.rate_limit_deadline(host)
+        if deadline is None:
+            return None, 0.0
+        return deadline, max(deadline - self._resources.now().timestamp(), 0.0)
+
+    async def _wait_for_rate_limit(self, request: Request, host: str, waited: float = 0.0) -> float:
+        """Wait until the host's rate limit passes and return the total seconds waited.
+
+        `waited` counts earlier waits of the same request. A parallel request may extend the
+        window meanwhile, so it is read again after each wait. Raises `RateLimitedError` at
+        once when the wait would exceed `max_retry_wait` or the adapter's remaining time.
+        """
+        max_wait = self._policy.max_wait
+        while True:
+            deadline, remaining = await self._rate_limit(host)
+            if deadline is None or remaining <= 0:
+                return waited
+            if (
+                remaining > max_wait
+                or waited + remaining > max_wait + _CLOCK_SLACK
+                or _exceeds_adapter_time(remaining)
+            ):
                 raise RateLimitedError(
                     f"asked to wait {remaining:.0f} s",
-                    url=safe_url,
+                    url=redact(request.full_url, self.spec.secret_params),
                     status=_TOO_MANY_REQUESTS,
                     retry_at=datetime.fromtimestamp(deadline, UTC),
                 )
-        return deadline
+            await self._resources.sleep(remaining)
+            waited += remaining
 
     def _response_retry_at(self, response: Response) -> datetime | None:
         now = self._resources.now()
@@ -744,9 +777,14 @@ class HttpClient:
                 await cache.clear_rate_limit(response_host, sent_at)
 
     async def _send(
-        self, step: Escalation, request: Request, exchange: Exchange, host: str
+        self,
+        step: Escalation,
+        request: Request,
+        exchange: Exchange,
+        deadline: float | None,
     ) -> Response:
-        deadline = await self._check_rate_limit(request, host)
+        """Send one request; `deadline` is the host's stored rate limit, already passed."""
+        host = urlsplit(request.url).hostname or ""
         self._check_request_guard()
         sent_at = self._resources.now().timestamp()
         exchange.attempts += 1
@@ -764,12 +802,29 @@ class HttpClient:
     ) -> Response:
         self._check_request_guard()
         host = urlsplit(request.url).hostname or ""
-        await self._check_rate_limit(request, host)
-        await self._resources.limiters.get(host, self.settings.rate).acquire()
-        if step in REMOTE_HTML_STEPS:
-            async with self._resources.remote_html_slots:
-                return await self._send(step, request, exchange, host)
-        return await self._send(step, request, exchange, host)
+        waited = 0.0
+        while True:
+            waited = await self._wait_for_rate_limit(request, host, waited)
+            await self._resources.limiters.get(host, self.settings.rate).acquire()
+            async with self._slot(step):
+                deadline, remaining = await self._rate_limit(host)
+                if remaining <= 0:
+                    return await self._send(step, request, exchange, deadline)
+            # A window opened in the queue: wait without the slot, then take a new turn.
+
+    @asynccontextmanager
+    async def _slot(self, step: Escalation) -> AsyncIterator[None]:
+        """Hold a remote HTML slot if the transport needs one; queueing spends no adapter time."""
+        if step not in REMOTE_HTML_STEPS:
+            yield
+            return
+        slots = self._resources.remote_html_slots
+        async with pause_adapter_timeout():
+            await slots.acquire()
+        try:
+            yield
+        finally:
+            slots.release()
 
     async def _recover_not_modified(
         self, step: Escalation, request: Request, safe_url: str, exchange: Exchange
@@ -796,6 +851,18 @@ class HttpClient:
         )
         return await self._send_limited(step, replace(request, headers=headers), exchange)
 
+    def _check_retry_wait(self, response: Response, delay: float, safe_url: str) -> None:
+        """Raise `RateLimitedError` when the source asks for a longer wait than is allowed."""
+        retry_at = self._response_retry_at(response)
+        limited = response.status == _TOO_MANY_REQUESTS and retry_at is not None
+        if delay > self._policy.max_wait or (limited and _exceeds_adapter_time(delay)):
+            raise RateLimitedError(
+                f"asked to wait {delay:.0f} s",
+                url=safe_url,
+                status=response.status,
+                retry_at=retry_at,
+            )
+
     async def _attempt(
         self,
         step: Escalation,
@@ -803,7 +870,11 @@ class HttpClient:
         safe_url: str,
         exchange: Exchange,
     ) -> Response:
-        """Send one request through a transport, retrying on 429, 5xx, and network errors."""
+        """Send one request through a transport, retrying on 429, 5xx, and network errors.
+
+        A retry that would start after the adapter's timeout is not waited for: a 429 with
+        a usable Retry-After raises `RateLimitedError`, anything else ends as it is.
+        """
         rng = self._resources.rng
         attempt = 0
 
@@ -811,9 +882,13 @@ class HttpClient:
             try:
                 response = await self._send_limited(step, request, exchange)
             except TransportError as error:
-                if step in REMOTE_HTML_STEPS or attempt >= self._policy.retries:
-                    raise
                 delay = self._policy.backoff(attempt, rng)
+                if (
+                    step in REMOTE_HTML_STEPS
+                    or attempt >= self._policy.retries
+                    or _exceeds_adapter_time(delay)
+                ):
+                    raise
                 trace(logger, TraceEvent.HTTP_RETRY, url=safe_url, error=str(error), delay_s=delay)
             else:
                 if (
@@ -845,13 +920,9 @@ class HttpClient:
                     return response
                 retry_after = response.headers.get("retry-after")
                 delay = self._policy.delay(attempt, retry_after, rng, self._resources.now())
-                if delay > self._policy.max_wait:
-                    raise RateLimitedError(
-                        f"asked to wait {delay:.0f} s",
-                        url=safe_url,
-                        status=response.status,
-                        retry_at=self._response_retry_at(response),
-                    )
+                self._check_retry_wait(response, delay, safe_url)
+                if _exceeds_adapter_time(delay):
+                    return response
                 trace(
                     logger,
                     TraceEvent.HTTP_RETRY,
