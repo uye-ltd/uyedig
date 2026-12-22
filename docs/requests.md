@@ -100,7 +100,7 @@ async with Uyedig(LookupConfig(...)) as client:
     other = await client.lookup(query, include=["core"])
 ```
 
-`Uyedig` opens the response cache, the per-host rate limiters, and the shared browsers once, and closes them on exit. Lookups may run concurrently: they share the rate limiters, so MusicBrainz is asked at most once a second across all of them. Adapters and their HTTP clients are built for each lookup, so state that belongs to one lookup (access tokens, escalation level, headed browser fallback of a source) does not leak into the next. `client.lookup()` accepts a `Request` or a bare `Query` (all facets), and `include`/`exclude` like `uyedig.lookup()`.
+`Uyedig` opens the response cache, the per-host rate limiters, and the shared browsers once, and closes them on exit. Lookups may run concurrently: they share the rate limiters, so MusicBrainz is asked at most once a second across all of them. Adapters and their HTTP clients are built for each lookup, so state that belongs to one lookup (access tokens, escalation level, headed browser fallback of a source) does not leak into the next; a shared browser reopened headed stays headed until the client closes. `client.lookup()` accepts a `Request` or a bare `Query` (all facets), and `include`/`exclude` like `uyedig.lookup()`.
 
 `uyedig.lookup(query_or_request, config, include=..., exclude=..., transport=...)` opens a client for one call.
 
