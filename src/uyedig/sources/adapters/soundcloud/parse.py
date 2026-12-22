@@ -1,7 +1,7 @@
 import re
 
-from uyedig.core import Entity as RelatedEntity
 from uyedig.core import (
+    AdapterError,
     EntityKind,
     EntityType,
     Hints,
@@ -25,6 +25,7 @@ from uyedig.core import (
     normalize_artist,
     year_of,
 )
+from uyedig.core import Entity as RelatedEntity
 from uyedig.sources._search import SearchHit
 from uyedig.sources.adapters.soundcloud import models
 
@@ -214,7 +215,12 @@ def reposters(users: models.Users, scope: Scope, sources: list[Provenance]) -> l
     ]
 
 
-def partial(item: models.Item, kind: EntityKind, reposted_by: models.Users) -> Partial:
+def partial(
+    item: models.Item,
+    kind: EntityKind,
+    reposted_by: models.Users,
+    errors: list[AdapterError],
+) -> Partial:
     """Everything an upload tells about the record."""
     scope = Scope.RECORDING if kind is EntityKind.TRACK else Scope.RELEASE
     sources = [Provenance(source=SOURCE, url=item.permalink_url)]
@@ -244,4 +250,5 @@ def partial(item: models.Item, kind: EntityKind, reposted_by: models.Users) -> P
         relations=reposters(reposted_by, scope, sources),
         metrics=metrics(item, scope, sources),
         links=links,
+        errors=errors,
     )

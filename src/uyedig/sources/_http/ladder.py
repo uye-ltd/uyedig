@@ -13,6 +13,7 @@ from uyedig.core import (
     trace,
 )
 from uyedig.sources._http.challenge import SOLVABLE_CHALLENGES, detect_challenge
+from uyedig.sources._http.closing import close_all
 from uyedig.sources._http.launch import bypassed
 from uyedig.sources._http.messages import (
     BrowserMode,
@@ -130,11 +131,10 @@ class Ladder:
         self._mode = self._configured_mode
 
     async def aclose(self) -> None:
-        """Close every transport the ladder opened."""
-        await self._plain.aclose()
-        for fetcher in self._escalated.values():
-            await fetcher.aclose()
+        """Close every transport the ladder opened, even when closing one fails."""
+        fetchers = [self._plain, *self._escalated.values()]
         self._escalated.clear()
+        await close_all(*(fetcher.aclose() for fetcher in fetchers))
 
     def _route_of(self, request: Request) -> str:
         """Name the route of one request: a host on the bypass list skips the proxy."""

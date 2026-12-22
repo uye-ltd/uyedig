@@ -6,6 +6,7 @@ import pytest
 from uyedig.core import ConfigurationError
 from uyedig.sources import Escalation, HttpSettings
 from uyedig.sources._http import BrowserMode, BrowserSessions, Fetcher, Request, Response
+from uyedig.sources._http.sessions import FetcherFactory
 
 URL = "https://example.org/"
 SETTINGS = HttpSettings()
@@ -43,7 +44,7 @@ class Factory:
 
 async def borrow(
     sessions: BrowserSessions,
-    factory: Factory,
+    factory: FetcherFactory,
     *,
     mode: BrowserMode = BrowserMode.HEADLESS,
     proxy: str | None = None,
@@ -254,3 +255,23 @@ async def test_a_browser_whose_closing_was_cancelled_is_closed_by_the_next_reque
     await borrow(sessions, factory, mode=BrowserMode.HEADED)
 
     assert old.closed
+
+
+@pytest.mark.asyncio
+async def test_aclose_closes_the_browsers_after_one_that_fails() -> None:
+    class Broken(Browser):
+        async def aclose(self) -> None:
+            raise OSError(f"{self.name} is gone")
+
+    sessions = BrowserSessions()
+    factory = Factory()
+    await borrow(sessions, lambda settings, proxy: Broken(BrowserMode.HEADLESS, "first"))
+    await borrow(sessions, factory, proxy="direct")
+    await borrow(
+        sessions, lambda settings, proxy: Broken(BrowserMode.HEADLESS, "last"), proxy="other"
+    )
+
+    with pytest.raises(OSError, match="first is gone"):
+        await sessions.aclose()
+
+    assert all(browser.closed for browser in factory.opened)

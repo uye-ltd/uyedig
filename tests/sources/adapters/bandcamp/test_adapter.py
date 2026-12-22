@@ -1,3 +1,4 @@
+import asyncio
 import html
 import json
 from collections.abc import Mapping
@@ -26,7 +27,9 @@ from uyedig.core import (
     UnresolvedQuery,
     merge,
 )
+from uyedig.core.deadline import adapter_deadline
 from uyedig.sources import LookupConfig, parse_query
+from uyedig.sources import _adapter as adapter_module
 from uyedig.sources._http import HttpResources
 from uyedig.sources.adapters.bandcamp import BandcampAdapter
 from uyedig.sources.adapters.bandcamp.adapter import (
@@ -542,3 +545,51 @@ def test_search_text_leaves_out_optional_words(
     artist: str, title: str, kind: EntityKind, expected: str
 ) -> None:
     assert _search_text(RecordKey(artist, title, kind)) == expected
+
+
+@pytest.mark.asyncio
+async def test_failed_optional_requests_are_reported() -> None:
+    query = parse_query(ALBUM)
+    label_page = ALBUM_PAGE.replace(b'"name": "Band"', b'"name": "Label"')
+    found = adapter({ALBUM: (200, ALBUM_PAGE), MOBILE_API: (500, b"")})
+    named = adapter(
+        {
+            ALBUM: (200, label_page),
+            MOBILE_API: (200, details(1, "a", "Label")),
+            "https://band.bandcamp.com/music": (500, b""),
+        },
+    )
+
+    without_details = await found.lookup(query, LookupContext(query=query))
+    without_releases = await named.lookup(query, LookupContext(query=query))
+
+    for partial in (without_details, without_releases):
+        assert partial.candidate is not None
+        assert [(e.source, e.status) for e in partial.errors] == [("bandcamp", 500)]
+
+
+@pytest.mark.asyncio
+async def test_a_slow_label_page_keeps_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adapter_module, "SECONDARY_RESERVE", 0.5)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url.copy_with(query=None))
+        if url == ALBUM:
+            return httpx.Response(200, content=ALBUM_PAGE)
+        if url == MOBILE_API:
+            return httpx.Response(200, content=details(1, "a", "Band"))
+        await asyncio.sleep(10)
+        return httpx.Response(200)
+
+    config = LookupConfig.model_validate(
+        {"sources": {"bandcamp": {"rate": 1000}}, "http": {"retries": 0, "escalation": []}},
+    )
+    found = BandcampAdapter(config, HttpResources(transport=httpx.MockTransport(handler)))
+    query = parse_query(ALBUM)
+
+    async with adapter_deadline(1.0):
+        partial = await found.lookup(query, LookupContext(query=query))
+    await found.aclose()
+
+    assert partial.candidate is not None
+    assert [e.kind for e in partial.errors] == [ErrorKind.TIMEOUT]

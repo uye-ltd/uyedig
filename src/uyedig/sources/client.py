@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Awaitable, Callable, Collection
 from importlib.metadata import version
 from types import TracebackType
@@ -31,7 +32,17 @@ from uyedig.sources.adapters.musicbrainz import MusicBrainzAdapter
 from uyedig.sources.config import LookupConfig
 from uyedig.sources.registry import build_adapters
 
+logger = logging.getLogger(__name__)
+
 _MAX_CATALOG_ITEMS = 100
+
+
+async def _close(adapter: HttpAdapter) -> None:
+    """Close an adapter; a failure is logged, so that it does not cost the result."""
+    try:
+        await adapter.aclose()
+    except Exception:
+        logger.warning("closing %s failed", adapter.name, exc_info=True)
 
 
 def _mbid(value: str) -> str:
@@ -76,10 +87,12 @@ class Uyedig:
         """Close the browsers and the response cache."""
         resources, self._resources = self._resources, None
         cache, self._cache = self._cache, None
-        if resources is not None:
-            await resources.sessions.aclose()
-        if cache is not None:
-            cache.close()
+        try:
+            if resources is not None:
+                await resources.sessions.aclose()
+        finally:
+            if cache is not None:
+                cache.close()
 
     def _catalog_resources(self, limit: int) -> HttpResources:
         if self._resources is None:
@@ -103,7 +116,7 @@ class Uyedig:
         try:
             result = await run_source(adapter.name, call, self._config.timeout_for(adapter.name))
         finally:
-            await adapter.aclose()
+            await _close(adapter)
         if isinstance(result, AdapterError):
             if result.kind is ErrorKind.BLOCKED:
                 result = result.model_copy(update={"access": adapter.access()})
@@ -196,7 +209,7 @@ class Uyedig:
                 dossier = await run(request.query, adapters, options)
         finally:
             for adapter in adapters:
-                await adapter.aclose()
+                await _close(adapter)
 
         by_name = {adapter.name: adapter for adapter in adapters}
         errors = [

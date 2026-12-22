@@ -140,7 +140,8 @@ class BandcampAdapter(HttpAdapter):
         """Read the page from the query, an earlier pass, or a search, then its label's page."""
         key = search_key(query, context)
         kind = query.kind or (key.kind if key is not None else None)
-        found = await self._find(query, context, key, kind)
+        failed: list[Exception] = []
+        found = await self._find(query, context, key, kind, failed)
         if found is None:
             raise NotFoundError("no matching Bandcamp release")
         record, details = found
@@ -149,8 +150,9 @@ class BandcampAdapter(HttpAdapter):
         record = p.own_facts(p.as_compilation(record, key))
         label_releases = []
         if context.wants(Capability.RELATIONS):
-            label_releases = await self._label_releases(record)
-        return p.partial(record, label_releases, context.artwork_min_size)
+            label_releases = await self._label_releases(record, failed)
+        errors = self.errors(failed)
+        return p.partial(record, label_releases, context.artwork_min_size, errors)
 
     async def _find(
         self,
@@ -158,36 +160,38 @@ class BandcampAdapter(HttpAdapter):
         context: LookupContext,
         key: RecordKey | None,
         kind: EntityKind | None,
+        failed: list[Exception],
     ) -> tuple[p.Record, models.MobileDetails | None] | None:
         if self.resolves(query) and query.url is not None:
-            return await self._open(query.url, key, kind)
+            return await self._open(query.url, key, kind, failed)
 
         pages = _known_pages(context, kind)
         if pages:
-            return await self._open(pages[0], key, kind)
+            return await self._open(pages[0], key, kind, failed)
 
         if key is None:
             raise NotFoundError("neither the query nor earlier sources name the record")
-        return await self._from_search(key, kind)
+        return await self._from_search(key, kind, failed)
 
     async def _from_search(
         self,
         key: RecordKey,
         kind: EntityKind | None,
+        failed: list[Exception],
     ) -> tuple[p.Record, models.MobileDetails | None] | None:
         try:
             result = await self._search(key)
         except SourceError as search_error:
-            return await self._direct(key, kind, search_error)
+            return await self._direct(key, kind, search_error, failed)
         if result is None or result.item_url_path is None:
             return None
         try:
-            return await self._open(result.item_url_path, key, kind)
+            return await self._open(result.item_url_path, key, kind, failed)
         except BlockedError:
             if result.band_id is None:
                 raise
             logger.debug("bandcamp page blocked; reading the mobile API instead")
-            details = await self._details(result.band_id, result.id, result.type)
+            details = await self._details(result.band_id, result.id, result.type, failed)
             if details is None:
                 raise
             return p.details_record(details), None
@@ -197,12 +201,13 @@ class BandcampAdapter(HttpAdapter):
         key: RecordKey,
         kind: EntityKind | None,
         search_error: SourceError,
+        failed: list[Exception],
     ) -> tuple[p.Record, models.MobileDetails | None]:
         """Try a verified artist-subdomain page when both search routes fail."""
         direct_url = _direct_url(key)
         if direct_url is not None:
             try:
-                record, details = await self._open(direct_url, key, kind)
+                record, details = await self._open(direct_url, key, kind, failed)
             except SourceError:
                 pass
             else:
@@ -217,6 +222,7 @@ class BandcampAdapter(HttpAdapter):
         url: str,
         key: RecordKey | None,
         kind: EntityKind | None,
+        failed: list[Exception],
     ) -> tuple[p.Record, models.MobileDetails | None]:
         """Read a page, moving between a track's page and its album's page to match the kind."""
         record = await self._page(url)
@@ -233,7 +239,7 @@ class BandcampAdapter(HttpAdapter):
         details = None
         if record.band_id is not None and record.id is not None:
             item_type = "t" if record.kind is EntityKind.TRACK else "a"
-            details = await self._details(record.band_id, record.id, item_type)
+            details = await self._details(record.band_id, record.id, item_type, failed)
         return record, details
 
     async def _page(self, url: str) -> p.Record:
@@ -245,15 +251,15 @@ class BandcampAdapter(HttpAdapter):
         band_id: int,
         item_id: int,
         item_type: str,
+        failed: list[Exception],
     ) -> models.MobileDetails | None:
         """Ask the mobile API, which names the label; its failure costs only the label."""
         params = {"band_id": str(band_id), "tralbum_id": str(item_id), "tralbum_type": item_type}
-        try:
-            response = await self.api_client.get(MOBILE_API, params=params)
-            return models.MobileDetails.model_validate_json(response.content)
-        except SourceError, ValueError:
-            logger.debug("bandcamp mobile API gave no details for %s", item_id, exc_info=True)
-            return None
+        return await self.secondary(self._mobile_details(params), None, failed)
+
+    async def _mobile_details(self, params: dict[str, str]) -> models.MobileDetails:
+        response = await self.api_client.get(MOBILE_API, params=params)
+        return models.MobileDetails.model_validate_json(response.content)
 
     async def _search(self, key: RecordKey) -> models.SearchResult | None:
         """Search with the autocomplete endpoint; the HTML search page only when it fails."""
@@ -286,7 +292,7 @@ class BandcampAdapter(HttpAdapter):
         )
         return p.autocomplete_results(response.content, response.url)
 
-    async def _label_releases(self, record: p.Record) -> list[Relation]:
+    async def _label_releases(self, record: p.Record, failed: list[Exception]) -> list[Relation]:
         """List the label's other releases when the release is sold from the label's account."""
         if not (
             record.label
@@ -295,10 +301,9 @@ class BandcampAdapter(HttpAdapter):
             and p.same_name(record.label, record.seller)
         ):
             return []
-        try:
-            response = await self.client.get(f"{record.seller_url.rstrip('/')}/music")
-        except SourceError:
-            logger.debug("bandcamp label page failed", exc_info=True)
+        url = f"{record.seller_url.rstrip('/')}/music"
+        response = await self.secondary(self.client.get(url), None, failed)
+        if response is None:
             return []
         return p.label_releases(response.content, response.url, record.label, record.id)
 

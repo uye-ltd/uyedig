@@ -93,12 +93,17 @@ class SoundCloudAdapter(HttpAdapter):
         resolved = await self._get("resolve", url=page)
         item, kind = self._item(resolved)
         collection = "tracks" if kind is EntityKind.TRACK else "playlists"
-        try:
-            users = await self._get(f"{collection}/{item.id}/reposters", limit=REPOSTERS)
-            reposted_by = models.Users.model_validate_json(users.content)
-        except NotFoundError:
-            reposted_by = models.Users()
-        return p.partial(item, kind, reposted_by)
+        failed: list[Exception] = []
+        reposted_by = await self.secondary(
+            self._reposters(f"{collection}/{item.id}/reposters"),
+            models.Users(),
+            failed,
+        )
+        return p.partial(item, kind, reposted_by, self.errors(failed))
+
+    async def _reposters(self, path: str) -> models.Users:
+        users = await self._get(path, limit=REPOSTERS)
+        return models.Users.model_validate_json(users.content)
 
     @staticmethod
     def _openable(urls: list[str], wanted: EntityKind | None) -> list[str]:

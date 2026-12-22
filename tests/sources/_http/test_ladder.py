@@ -12,6 +12,7 @@ from uyedig.sources._http import (
     Fetcher,
     HttpClient,
     HttpResources,
+    HttpxFetcher,
     Profile,
     Request,
     Response,
@@ -190,3 +191,20 @@ async def test_dropping_a_transport_keeps_the_remembered_one() -> None:
 
     assert len(impersonate.requests) == 3
     assert nodriver.requests == []
+
+
+async def test_a_failing_close_does_not_keep_the_other_transports_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def failing(fetcher: HttpxFetcher) -> None:
+        raise OSError("httpx is gone")
+
+    monkeypatch.setattr(HttpxFetcher, "aclose", failing)
+    impersonate = FakeFetcher("impersonate", [PAGE])
+    http = client("boomkat", impersonate, transports=("impersonate",))
+    await http.get(URL)
+
+    with pytest.raises(OSError, match="httpx is gone"):
+        await http.aclose()
+
+    assert impersonate.closed

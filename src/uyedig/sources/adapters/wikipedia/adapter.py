@@ -105,7 +105,8 @@ class WikipediaAdapter(HttpAdapter):
             EntityKind.ALBUM if p.fits(item, EntityKind.ALBUM) else EntityKind.TRACK
         )
 
-        original = await self._original_language(item)
+        failed: list[Exception] = []
+        original = await self.secondary(self._original_language(item), None, failed)
         referenced = await self._entities(
             p.referenced(item),
             "labels|aliases",
@@ -113,13 +114,12 @@ class WikipediaAdapter(HttpAdapter):
         )
         labels = p.Labels(referenced, original)
 
-        parts = await self._entities(item.items(p.PART_OF), "claims")
+        parts = await self.secondary(self._entities(item.items(p.PART_OF), "claims"), {}, failed)
         albums = {qid for qid, part in parts.items() if p.fits(part, EntityKind.ALBUM)}
 
         scope = Scope.RELEASE_GROUP if kind is EntityKind.ALBUM else Scope.RECORDING
         artist = key.artist if key is not None else None
         candidate = p.candidate(item, kind, labels, original, artist)
-        failed: list[Exception] = []
         texts: list[Text] = []
         if context.wants(Capability.TEXTS):
             texts = await self._articles(item, original, scope, failed)
@@ -187,7 +187,8 @@ class WikipediaAdapter(HttpAdapter):
         else:
             item = await self._search_name(kind, key, known_ids, language)
 
-        original = await self._original_language(item) or language
+        failed: list[Exception] = []
+        original = await self.secondary(self._original_language(item), None, failed) or language
         referenced = await self._entities(
             p.name_references(item, kind),
             "labels",
@@ -195,7 +196,6 @@ class WikipediaAdapter(HttpAdapter):
         )
         labels = p.Labels(referenced, original)
         scope = Scope.ARTIST if kind is EntityKind.ARTIST else Scope.LABEL
-        failed: list[Exception] = []
         texts: list[Text] = []
         if context.wants(Capability.TEXTS):
             texts = await self._articles(item, original, scope, failed)

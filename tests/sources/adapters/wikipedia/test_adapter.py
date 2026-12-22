@@ -490,3 +490,21 @@ async def test_cirrussearch_error_is_retried_after_the_cooldown(
         await adapter.aclose()
         cache.close()
     assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", ["wbgetclaims", "claims"])
+async def test_a_failed_refinement_keeps_the_claims(failing: str) -> None:
+    def answer(request: httpx.Request) -> object:
+        params = request.url.params
+        if failing in (params.get("action"), params.get("props")):
+            return {"error": {"code": "internal_api_error", "info": "boom"}}
+        return wikidata(request)
+
+    adapter = make(wikidata=answer)
+
+    partial = await adapter.lookup(TRACK, with_qid(TRACK, "Q1"))
+    await adapter.aclose()
+
+    assert [t.name for t in partial.tags] == ["post-punk"]
+    assert [error.source for error in partial.errors] == ["wikipedia"]

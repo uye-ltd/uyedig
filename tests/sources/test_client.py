@@ -26,7 +26,7 @@ from uyedig.core import run as core_run
 from uyedig.sources import client as client_module
 from uyedig.sources import registry
 from uyedig.sources._adapter import HttpAdapter
-from uyedig.sources._http import HttpResources
+from uyedig.sources._http import BrowserSessions, HttpResources, ResponseCache
 
 Replay = Callable[..., httpx.MockTransport]
 
@@ -241,3 +241,92 @@ async def test_a_source_may_have_its_own_timeout(
         await client.work_performances("2be60b42-e477-3d91-b31f-a61a00780158")
 
     assert limits == [50, 9, 360, 50]
+
+
+@pytest.fixture
+def broken_close(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Make every adapter fail to close; return the names of those asked to."""
+    closed: list[str] = []
+    aclose = HttpAdapter.aclose
+
+    async def failing(adapter: HttpAdapter) -> None:
+        closed.append(adapter.name)
+        await aclose(adapter)
+        raise OSError("close failed")
+
+    monkeypatch.setattr(HttpAdapter, "aclose", failing)
+    return closed
+
+
+async def test_a_failing_close_keeps_the_dossier(
+    replay: Replay,
+    config: LookupConfig,
+    broken_close: list[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    dossier = await lookup(
+        PARANOID_ANDROID,
+        config,
+        include=["musicbrainz", "itunes"],
+        transport=replay("paranoid_android"),
+    )
+
+    assert dossier.found
+    assert len(broken_close) > 1
+    assert caplog.text.count("close failed") >= len(broken_close)
+
+
+async def test_a_failing_close_does_not_replace_the_lookup_error(
+    monkeypatch: pytest.MonkeyPatch,
+    config: LookupConfig,
+    broken_close: list[str],
+) -> None:
+    async def failing_run(*args: object, **kwargs: object) -> Dossier:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(client_module, "run", failing_run)
+
+    async with Uyedig(config) as client:
+        with pytest.raises(asyncio.CancelledError):
+            await client.lookup(PARANOID_ANDROID)
+
+    assert broken_close
+
+
+async def test_a_failing_close_keeps_the_catalog_expansion(
+    config: LookupConfig,
+    broken_close: list[str],
+) -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(404))
+
+    async with Uyedig(config, transport=transport) as client:
+        result = await client.work_performances("2be60b42-e477-3d91-b31f-a61a00780158")
+
+    assert [error.source for error in result.errors] == ["musicbrainz"]
+    assert broken_close == ["musicbrainz"]
+
+
+async def test_the_cache_closes_when_a_browser_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+    config: LookupConfig,
+) -> None:
+    closed: list[bool] = []
+
+    async def failing(sessions: BrowserSessions) -> None:
+        raise OSError("browser is gone")
+
+    close = ResponseCache.close
+
+    def closing(cache: ResponseCache) -> None:
+        closed.append(True)
+        close(cache)
+
+    monkeypatch.setattr(BrowserSessions, "aclose", failing)
+    monkeypatch.setattr(ResponseCache, "close", closing)
+    cached = config.model_copy(update={"cache": CacheSettings(path=Path("cache.sqlite"))})
+
+    with pytest.raises(OSError, match="browser is gone"):
+        async with Uyedig(cached):
+            pass
+
+    assert closed == [True]

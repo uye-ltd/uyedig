@@ -388,3 +388,29 @@ async def test_a_server_error_does_not_blame_the_client_id() -> None:
     await adapter.aclose()
 
     assert "stale" not in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_failed_reposters_keep_the_record() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/resolve":
+            return httpx.Response(200, json=TRACK)
+        return httpx.Response(400)
+
+    config = LookupConfig.model_validate(
+        {
+            "sources": {"soundcloud": {"rate": 1000, "client_id": "c1d"}},
+            "http": {"retries": 0, "escalation": []},
+        },
+    )
+    adapter = SoundCloudAdapter(config, HttpResources(transport=httpx.MockTransport(handler)))
+    query = parse_query("https://soundcloud.com/hyperdub/burial-archangel")
+
+    partial = await adapter.lookup(query, LookupContext(query=query))
+    await adapter.aclose()
+
+    assert partial.candidate is not None
+    assert partial.relations == []
+    [error] = partial.errors
+    assert error.source == "soundcloud"
+    assert "HTTP 400" in error.reason

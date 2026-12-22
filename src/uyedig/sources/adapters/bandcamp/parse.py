@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from uyedig.core import (
     VARIOUS_ARTISTS,
+    AdapterError,
     ArtistCandidate,
     Artwork,
     ArtworkKind,
@@ -476,6 +477,7 @@ def partial(
     record: Record,
     label_releases: Sequence[Relation] = (),
     min_size: int | None = None,
+    errors: list[AdapterError] | None = None,
 ) -> Partial:
     """Describe the release or track with its tags, texts, credits, relations, links, and cover."""
     record = own_facts(record)
@@ -553,6 +555,7 @@ def partial(
         ]
         if record.art_id is not None
         else [],
+        errors=errors or [],
     )
 
 

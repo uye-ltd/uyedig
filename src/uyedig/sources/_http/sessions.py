@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 from uyedig.core import ConfigurationError, pause_adapter_timeout
+from uyedig.sources._http.closing import close_all
 from uyedig.sources._http.messages import BrowserMode, Fetcher
 from uyedig.sources.config import LOCAL_BROWSER_STEPS, Escalation, HttpSettings
 
@@ -126,7 +127,6 @@ class BrowserSessions:
             await session.release()
 
     async def aclose(self) -> None:
-        """Close every browser."""
+        """Close every browser, even when closing one fails."""
         sessions, self._sessions = list(self._sessions.values()), {}
-        for session in sessions:
-            await session.close()
+        await close_all(*(session.close() for session in sessions))

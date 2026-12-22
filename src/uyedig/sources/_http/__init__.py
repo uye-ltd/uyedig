@@ -14,6 +14,7 @@ from .client import (
     route,
     route_profile,
 )
+from .closing import close_all
 from .impersonate import ImpersonateFetcher
 from .ladder import Exchange
 from .messages import (
@@ -69,6 +70,7 @@ __all__ = [
     "api_headers",
     "browser_headers",
     "cache_key",
+    "close_all",
     "detect_challenge",
     "escalation_steps",
     "guard_requests",

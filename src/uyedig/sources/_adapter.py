@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Coroutine, Mapping, Sequence
@@ -28,6 +27,7 @@ from uyedig.sources._http import (
     HttpClient,
     HttpResources,
     Profile,
+    close_all,
     escalation_steps,
     missing_extras,
 )
@@ -264,9 +264,4 @@ class HttpAdapter(ABC):
             clients.insert(0, self._client)
         self._client = None
         self._extra_clients.clear()
-        results = await asyncio.gather(
-            *(client.aclose() for client in clients), return_exceptions=True
-        )
-        failures = [result for result in results if isinstance(result, BaseException)]
-        if failures:
-            raise failures[0]
+        await close_all(*(client.aclose() for client in clients))
