@@ -28,6 +28,16 @@ create table if not exists responses (
     expires real not null
 )
 """
+_EXPIRES_INDEX = "create index if not exists responses_expires on responses (expires)"
+# Expired rows go, except successful bodies still inside the stale window. The leading
+# `expires < :now` lets SQLite search the index instead of scanning every body.
+_DELETE_EXPIRED = """
+delete from responses
+where expires < :now and (
+    expires < :now - :stale_window
+    or ((status = 0 or status between 200 and 299) and length(content) > 0) is not true
+)
+"""
 _RATE_LIMIT_SCHEMA = """
 create table if not exists rate_limits (
     host text primary key,
@@ -61,12 +71,10 @@ class ResponseCache:
             with self._connection:
                 self._connection.execute(_SCHEMA)
                 self._connection.execute(_RATE_LIMIT_SCHEMA)
-                now = clock()
+                self._connection.execute(_EXPIRES_INDEX)
                 self._connection.execute(
-                    "delete from responses where expires < ? - case"
-                    " when (status = 0 or status between 200 and 299) and length(content) > 0"
-                    " then ? else 0 end",
-                    (now, _STALE_WINDOW),
+                    _DELETE_EXPIRED,
+                    {"now": clock(), "stale_window": _STALE_WINDOW},
                 )
         except (OSError, sqlite3.Error) as error:
             message = f"cannot open the response cache at {path}: {error}"

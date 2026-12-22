@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from uyedig.core import ConfigurationError
 from uyedig.sources import CacheSettings
 from uyedig.sources._http import Request, Response, ResponseCache, cache_key, open_cache
+from uyedig.sources._http.cache import _DELETE_EXPIRED
 
 REQUEST = Request("GET", "https://ws.audioscrobbler.com/2.0/", (("method", "track.getInfo"),))
 
@@ -123,3 +126,63 @@ def test_open_cache_follows_settings(tmp_path: Path) -> None:
     opened.close()
     assert open_cache(CacheSettings()) is None
     assert open_cache(CacheSettings(path=path, enabled=False)) is None
+
+
+# Status, content, seconds from now to expiry, and whether opening the cache keeps the row.
+_CLEANUP_ROWS = {
+    "fresh success": (200, b"body", 1, True),
+    "fresh error": (404, b"body", 1, True),
+    "error expiring now": (404, b"body", 0, True),
+    "success just expired": (200, b"body", -1, True),
+    "last success status": (299, b"body", -1, True),
+    "unknown status": (0, b"body", -1, True),
+    "success at the stale boundary": (200, b"body", -86400, True),
+    "success past the stale window": (200, b"body", -86401, False),
+    "unknown status past the stale window": (0, b"body", -86401, False),
+    "expired empty success": (200, b"", -1, False),
+    "expired empty unknown status": (0, b"", -1, False),
+    "expired below success": (199, b"body", -1, False),
+    "expired redirect": (300, b"body", -1, False),
+    "expired not modified": (304, b"body", -1, False),
+    "expired error": (404, b"body", -1, False),
+    "expired server error": (500, b"body", -1, False),
+}
+
+
+def test_opening_an_old_cache_removes_only_unusable_rows(tmp_path: Path) -> None:
+    clock = Clock()
+    path = tmp_path / "cache.sqlite"
+    with closing(sqlite3.connect(path)) as old, old:
+        old.execute(
+            "create table responses (key text primary key, url text not null,"
+            " status integer not null, headers text not null, content blob not null,"
+            " expires real not null)"
+        )
+        old.executemany(
+            "insert into responses values (?, 'https://x/', ?, '{}', ?, ?)",
+            [
+                (key, status, content, clock.now + offset)
+                for key, (status, content, offset, _) in _CLEANUP_ROWS.items()
+            ],
+        )
+
+    ResponseCache(path, clock=clock).close()
+
+    with closing(sqlite3.connect(path)) as opened:
+        kept = {key for (key,) in opened.execute("select key from responses")}
+        indexed = [name for (_, name, *_) in opened.execute("pragma index_list(responses)")]
+    assert kept == {key for key, (*_, survives) in _CLEANUP_ROWS.items() if survives}
+    assert "responses_expires" in indexed
+
+
+def test_cleanup_searches_the_expiry_index(tmp_path: Path) -> None:
+    path = tmp_path / "cache.sqlite"
+    ResponseCache(path).close()
+
+    with closing(sqlite3.connect(path)) as opened:
+        plan = opened.execute(
+            f"explain query plan {_DELETE_EXPIRED}",
+            {"now": 0, "stale_window": 0},
+        ).fetchall()
+
+    assert any("USING INDEX responses_expires" in detail for *_, detail in plan)
