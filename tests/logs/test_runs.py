@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -303,6 +304,58 @@ def test_prune_keeps_runs_within_retention(tmp_path: Path, retention: int) -> No
     assert index.read_text() == index_line("2026-08-01")
 
 
+def test_prune_keeps_a_run_that_ends_meanwhile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = tmp_path / "runs.jsonl"
+    index.write_text(index_line("2026-08-01") + index_line("2026-11-01"))
+    other = run_journal(RunLogSettings(dir=tmp_path, retention_days=0))
+    other.open()
+    ending = threading.Thread(target=other.close)
+    replace = Path.replace
+
+    def replace_late(source: Path, target: Path) -> Path:
+        ending.start()
+        ending.join(timeout=0.2)
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", replace_late)
+    prune_runs(tmp_path, 30, date(2026, 11, 13))
+    ending.join()
+
+    assert [run.run_id for run in read_runs(tmp_path)] == [other.run_id]
+    assert index.read_text().startswith(index_line("2026-11-01"))
+
+
+def test_two_processes_prune_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    index = tmp_path / "runs.jsonl"
+    index.write_text(index_line("2026-08-01") + index_line("2026-11-01"))
+    failures: list[OSError] = []
+
+    def prune() -> None:
+        try:
+            prune_runs(tmp_path, 30, date(2026, 11, 13))
+        except OSError as error:
+            failures.append(error)
+
+    second = threading.Thread(target=prune)
+    replace = Path.replace
+
+    def replace_late(source: Path, target: Path) -> Path:
+        if second.ident is None:
+            second.start()
+            second.join(timeout=0.2)
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", replace_late)
+    prune()
+    second.join()
+
+    assert failures == []
+    assert index.read_text() == index_line("2026-11-01")
+
+
 def test_prune_without_runs_does_nothing(tmp_path: Path) -> None:
     prune_runs(tmp_path, 30, date(2026, 11, 13))
 
@@ -317,6 +370,17 @@ def test_readers_skip_unreadable_lines(tmp_path: Path) -> None:
     events = tmp_path / "events.jsonl"
     events.write_text('{"event": "a"}\nnot json\n[1]\n')
     assert read_events(events) == [{"event": "a"}]
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+def test_a_unicode_line_separator_does_not_split_a_record(tmp_path: Path, separator: str) -> None:
+    label = f"one{separator}two"
+    with run_journal(RunLogSettings(dir=tmp_path), label=label) as run:
+        pass
+
+    assert run.path is not None
+    assert [event["event"] for event in read_events(run.path)] == ["run.start", "run.end"]
+    assert [record.label for record in read_runs(tmp_path)] == [label]
 
 
 def test_find_run_by_id_prefix_or_suffix(tmp_path: Path) -> None:

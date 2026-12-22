@@ -9,7 +9,7 @@ import shutil
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextvars import ContextVar, Token
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -39,7 +39,11 @@ from uyedig import (
 from uyedig.logs.settings import RunLogSettings
 from uyedig.logs.setup import add_trace_fields
 
+if sys.platform != "win32":
+    import fcntl
+
 INDEX_FILE = "runs.jsonl"
+LOCK_FILE = "runs.lock"
 RUNS_DIR = "runs"
 
 _LIBRARY = "uyedig"
@@ -255,6 +259,25 @@ def describe_query(query: Query, *, url_first: bool = False) -> str:
     return query.url or ""
 
 
+def _read_lines(path: Path) -> list[str]:
+    """Return a file's lines, split at newlines only.
+
+    `str.splitlines()` also splits at characters such as U+2028, which JSON strings may hold.
+    """
+    with path.open(encoding="utf-8") as file:
+        return list(file)
+
+
+@contextlib.contextmanager
+def _index_lock(root: Path) -> Iterator[None]:
+    """Keep other processes from changing the index; without file locks this does nothing."""
+    with (root / LOCK_FILE).open("a") as lock:
+        if sys.platform != "win32":
+            with contextlib.suppress(OSError):  # a file system may not support locks
+                fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def _line_day(line: str) -> str:
     """Return the ISO day an index line was started on; unreadable lines are kept."""
     try:
@@ -279,13 +302,15 @@ def prune_runs(root: Path, retention_days: int, today: date) -> None:
     index = root / INDEX_FILE
     if not index.is_file():
         return
-    lines = index.read_text(encoding="utf-8").splitlines(keepends=True)
-    if not lines or _line_day(lines[0]) >= cutoff:
-        return
-    kept = [line for line in lines if _line_day(line) >= cutoff]
-    temporary = index.with_suffix(".tmp")
-    temporary.write_text("".join(kept), encoding="utf-8")
-    temporary.replace(index)
+    with _index_lock(root):
+        with index.open(encoding="utf-8") as file:
+            first = file.readline()
+        if not first or _line_day(first) >= cutoff:
+            return
+        kept = [line for line in _read_lines(index) if _line_day(line) >= cutoff]
+        temporary = index.with_suffix(f".{secrets.token_hex(3)}.tmp")
+        temporary.write_text("".join(kept), encoding="utf-8")
+        temporary.replace(index)
 
 
 class RunJournal:
@@ -382,7 +407,7 @@ class RunJournal:
         sink.close()
         self._sink = None
         try:
-            with (root / INDEX_FILE).open("a", encoding="utf-8") as index:
+            with _index_lock(root), (root / INDEX_FILE).open("a", encoding="utf-8") as index:
                 index.write(summary.model_dump_json() + "\n")
         except OSError as failure:
             logger.warning("cannot add run %s to the index: %s", self.run_id, failure)
@@ -488,7 +513,7 @@ def read_runs(root: Path) -> list[RunRecord]:
     if not index.is_file():
         return []
     records = []
-    for line in index.read_text(encoding="utf-8").splitlines():
+    for line in _read_lines(index):
         try:
             records.append(RunRecord.model_validate_json(line))
         except ValidationError:
@@ -516,7 +541,7 @@ def find_run(root: Path, run_id: str) -> Path:
 def read_events(path: Path) -> list[dict[str, object]]:
     """Return the events of one run's file; unreadable lines are skipped."""
     events = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _read_lines(path):
         try:
             event = json.loads(line)
         except ValueError:

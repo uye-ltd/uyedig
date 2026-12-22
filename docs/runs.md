@@ -9,6 +9,7 @@ The journal lives in the user log directory (`UYEDIG_RUNS__DIR` moves it; `UYEDI
 ```
 <log dir>/
 ├── runs.jsonl                         # one summary line per run
+├── runs.lock                          # held while the index changes
 └── runs/2026-11-13/
     └── 20261113T153012Z-a1b2c3.jsonl  # every event of that run
 ```
