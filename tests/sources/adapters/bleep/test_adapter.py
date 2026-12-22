@@ -1,7 +1,9 @@
 from pathlib import Path
 
+import httpx
 import pytest
 
+from uyedig import AlbumQuery, LookupConfig, lookup
 from uyedig.core import EntityKind, RecordCandidate, RecordKey, SourceError, TextKind
 from uyedig.sources._search import pick_hit
 from uyedig.sources.adapters.bleep.parse import page_partial as bleep_page
@@ -42,3 +44,33 @@ def test_bleep_live_search_result_page() -> None:
 def test_bleep_missing_page() -> None:
     with pytest.raises(SourceError):
         bleep_page(b"<html></html>", "https://bleep.com/release/missing", None)
+
+
+@pytest.mark.asyncio
+async def test_bleep_searches_titles_and_reads_the_matching_release() -> None:
+    seen: list[httpx.URL] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        page = "search_untrue" if request.url.path == "/search/query" else "untrue"
+        return httpx.Response(200, content=(FIXTURES / f"bleep/pages/{page}.html").read_bytes())
+
+    config = LookupConfig.model_validate(
+        {
+            "http": {"retries": 0, "escalation": []},
+            "sources": {"bleep": {"html_transports": ["httpx"], "rate": 1000}},
+        }
+    )
+    dossier = await lookup(
+        AlbumQuery(artist="Burial", title="Untrue"),
+        config,
+        include=("bleep",),
+        transport=httpx.MockTransport(respond),
+    )
+
+    search, release = seen
+    assert dict(search.params) == {"q": "Untrue"}
+    assert release.path.endswith("-burial-untrue")
+    assert dossier.errors == []
+    assert [text.kind for text in dossier.texts] == [TextKind.SHOP]
+    assert {tag.name for tag in dossier.tags} == {"Bass", "Dubstep"}
