@@ -56,7 +56,13 @@ def _client(  # noqa: PLR0913 -- the parts of one test client
         assert settings.html_transports == (Escalation.TRAWL,)
     headers = {"user-agent": "uyedig-test"} if spec_headers is None else spec_headers
     return HttpClient(
-        ClientSpec(source, profile, headers=headers, secret_params=frozenset({"token"})),
+        ClientSpec(
+            source,
+            profile,
+            headers=headers,
+            secret_params=frozenset({"token"}),
+            recover_not_modified=source == "beatport",
+        ),
         settings,
         HttpResources(cache=cache, transport=mock),
     )

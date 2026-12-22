@@ -29,6 +29,7 @@ from uyedig.core import (
     Relation,
     RelationKind,
     Scope,
+    Text,
     TraceEvent,
     TrackQuery,
     Verdict,
@@ -246,3 +247,54 @@ class SearchPageAdapter(HttpAdapter):
     @abstractmethod
     def read_page(self, content: bytes, url: str, key: RecordKey | None) -> Partial:
         """Read the facts of the record's page."""
+
+
+class ReviewAdapter(HttpAdapter):
+    """Base for publications whose reviews an earlier pass linked or a search by name finds."""
+
+    profile = Profile.BROWSER
+
+    # Name of the publication in error messages.
+    publication: str
+    # Whether a URL is one of the publication's review pages.
+    review_page: Callable[[str], bool]
+    # Read a review page; None when it does not review the record.
+    parse_review: Callable[[bytes, str, RecordKey], tuple[RecordCandidate, Text] | None]
+
+    @property
+    def lookups(self) -> Lookups:
+        """Reviews of tracks and albums."""
+        return Lookups(track=self.find, album=self.find)
+
+    async def find(self, query: Query, context: LookupContext) -> Partial:
+        """Read the reviews an earlier pass linked, else search the publication."""
+        key = search_key(query, context)
+        if key is None:
+            raise NotFoundError(f"no record identity for {self.publication} reviews")
+        links = [link.url for link in context.review_links if self.review_page(link.url)]
+        failed: list[Exception] = []
+        texts: list[Text] = []
+        candidate = None
+        if not links:
+            url = await self.secondary(self._search(key), None, failed)
+            links = [url] if url is not None else []
+        for url in dict.fromkeys(links):
+            review = await self.secondary(self._review(url, key), None, failed)
+            if review is None:
+                continue
+            candidate, text = review
+            texts.append(text)
+        if not texts:
+            message = f"no matching accessible {self.publication} reviews"
+            raise failed[0] if failed else NotFoundError(message)
+        return Partial(
+            source=self.name, candidate=candidate, texts=texts, errors=self.errors(failed)
+        )
+
+    async def _review(self, url: str, key: RecordKey) -> tuple[RecordCandidate, Text] | None:
+        response = await self.client.get(url)
+        return self.parse_review(response.content, response.url, key)
+
+    @abstractmethod
+    async def _search(self, key: RecordKey) -> str | None:
+        """Return the review page a search for the record finds, if any."""

@@ -59,6 +59,8 @@ class HttpAdapter(ABC):
     secret_params: frozenset[str] = frozenset()
     required_marker: bytes | None = None
     retry_after_fallback: float | None = None
+    # Whether an unasked HTTP 304 is recovered from; see `ClientSpec`.
+    recover_not_modified: bool = False
 
     # Body texts of this source's flat refusal pages with the challenge names they report;
     # matched against the lowercased body, and only on a refusal status (403, 429, 503).
@@ -174,6 +176,7 @@ class HttpAdapter(ABC):
             self.required_marker,
             self.refusal_markers,
             self.retry_after_fallback,
+            self.recover_not_modified,
         )
 
     @property

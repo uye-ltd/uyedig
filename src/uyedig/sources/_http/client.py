@@ -98,6 +98,9 @@ _BLOCKED_HEADER = "x-uyedig-blocked"
 # route, such as before switching a source to 'direct', does not apply.
 _ROUTE_HEADER = "x-uyedig-route"
 _NOT_FOUND_HEADER = "x-uyedig-not-found"
+
+# Header of the blocked entry naming the transports that were allowed; a changed list retries.
+_TRANSPORTS_HEADER = "x-uyedig-transports"
 _TOO_MANY_REQUESTS = 429
 
 # Seconds that repeated waits for one rate limit may exceed `max_retry_wait`: the wall clock
@@ -264,7 +267,8 @@ class ClientSpec:
 
     `refusal_markers` pairs the body texts of this source's flat refusal pages with the
     challenge names they report; like the global refusal markers they count only on a
-    refusal status.
+    refusal status. `recover_not_modified` answers an HTTP 304 the client did not ask for
+    with a stale cached page, else by repeating a GET without validators.
     """
 
     source: str
@@ -274,6 +278,7 @@ class ClientSpec:
     required_marker: bytes | None = None
     refusal_markers: tuple[tuple[str, str], ...] = ()
     retry_after_fallback: float | None = None
+    recover_not_modified: bool = False
 
 
 def _check_page(response: Response, check: PageCheck | None) -> None:
@@ -582,7 +587,7 @@ class HttpClient:
                     return cached
         elif (
             cached.headers.get(_ROUTE_HEADER, ENVIRONMENT_ROUTE) == self._route
-            and cached.headers.get("x-uyedig-transports") == self._policy_signature
+            and cached.headers.get(_TRANSPORTS_HEADER) == self._policy_signature
         ):
             exchange.cache = "blocked"
             raise BlockedError(f"{blocked} (cached)", url=cached.url)
@@ -630,7 +635,7 @@ class HttpClient:
                     headers={
                         _BLOCKED_HEADER: str(error),
                         _ROUTE_HEADER: self._route,
-                        "x-uyedig-transports": self._policy_signature,
+                        _TRANSPORTS_HEADER: self._policy_signature,
                     },
                 )
                 await cache.put(key, marker, self.settings.blocked_ttl)
@@ -894,7 +899,7 @@ class HttpClient:
                 if (
                     response.status == _NOT_MODIFIED
                     and not exchange.origin_not_modified
-                    and self.spec.source == "beatport"
+                    and self.spec.recover_not_modified
                     and request.method == "GET"
                     and response.challenge is None
                     and detect_challenge(

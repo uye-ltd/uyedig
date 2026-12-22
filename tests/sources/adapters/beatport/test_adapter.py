@@ -30,7 +30,7 @@ from uyedig.core import (
     merge,
 )
 from uyedig.sources import LookupConfig, parse_query
-from uyedig.sources._http import HttpResources
+from uyedig.sources._http import HttpResources, Profile
 from uyedig.sources._search import pick_hit
 from uyedig.sources.adapters.beatport import BeatportAdapter, models
 from uyedig.sources.adapters.beatport import parse as p
@@ -95,6 +95,12 @@ async def looked_up(
 
 def urls(seen: list[httpx.Request]) -> list[str]:
     return [str(request.url).split("?", maxsplit=1)[0] for request in seen]
+
+
+def test_client_recovers_from_an_unasked_not_modified() -> None:
+    adapter, _ = make()
+
+    assert adapter.client_spec(Profile.BROWSER).recover_not_modified
 
 
 @pytest.mark.asyncio

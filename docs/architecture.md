@@ -49,7 +49,7 @@ uyedig.sources.lookup                  `lookup()` with a client for one call; `d
 uyedig.sources.client                  `Uyedig`: shared HTTP resources, adapters built and run per lookup
 uyedig.sources.registry                `ADAPTERS` in resolver order and `build_adapters`
 uyedig.sources.adapters                one package per source
-uyedig.sources._search                 search keys, search hits, `SearchPageAdapter`, `track_on_release`
+uyedig.sources._search                 search keys, search hits, `SearchPageAdapter`, `ReviewAdapter`, `track_on_release`
 uyedig.sources._adapter | _html        `HttpAdapter` and its default `resolves()` | HTML and JSON-LD helpers
 uyedig.sources.services                service catalogue: hosts and URL rules; URL queries and `parse_query`
 uyedig.sources._http                   `HttpClient`, built from the resolved `ClientSettings` of its source
@@ -148,7 +148,7 @@ Each step emits `TraceEvent` events through `trace()`; the run journal (`uyedig.
 ## Adding a source
 
 1. A settings class in `sources/config.py` with the source's defaults (rate, HTML transports, browser mode, credentials) and a field in `PerSourceSettings`.
-2. A package `sources/adapters/<name>/` with `adapter`, `parse`, and optionally `models`; the adapter declares `name`, `group`, `pass_`, `service`, and `requires`, and returns from `lookups` one lookup per record kind it supports (`track`, `album`, `artist`, `label`, and `unresolved` for a query whose kind it can find itself), each typed by its query; an unset slot means the source does not look that kind up. Requests the record can do without go through `secondary()`; when nothing was found because they failed, raise the first failure instead of `NotFoundError`. An HTML source that searches and reads one page builds on `SearchPageAdapter`, whose default slots share one search.
+2. A package `sources/adapters/<name>/` with `adapter`, `parse`, and optionally `models`; the adapter declares `name`, `group`, `pass_`, `service`, and `requires`, and returns from `lookups` one lookup per record kind it supports (`track`, `album`, `artist`, `label`, and `unresolved` for a query whose kind it can find itself), each typed by its query; an unset slot means the source does not look that kind up. Requests the record can do without go through `secondary()`; when nothing was found because they failed, raise the first failure instead of `NotFoundError`. An HTML source that searches and reads one page builds on `SearchPageAdapter`, whose default slots share one search; a publication whose reviews are linked or searched by name builds on `ReviewAdapter`.
 3. The service's hosts and URL rules in `sources/services.py` when the adapter reads its own pages.
 4. An entry in `ADAPTERS` (`sources/registry.py`), in resolver order.
 5. Recorded responses in `tests/fixtures/<name>/`, tests in `tests/sources/adapters/<name>/`, a line per setting in `.env.example`, a credentials section in README when it needs one, and the source in `docs/sources.md` and the README tables.
