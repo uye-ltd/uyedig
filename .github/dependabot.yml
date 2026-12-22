@@ -18,6 +18,11 @@ updates:
       actions:
         patterns: ["*"]
 
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+
   - package-ecosystem: pre-commit
     directory: "/"
     schedule:

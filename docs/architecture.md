@@ -72,7 +72,7 @@ ladder
 sessions
 impersonate | browser | nodriver | flaresolverr | trawl | plain | cache
 remote
-challenge | launch | profiles | ratelimit | retry | messages | solve | identity
+challenge | closing | launch | profiles | ratelimit | retry | messages | solve | identity
 ```
 
 `client` builds requests and owns the cache, tracing, status checks, and the per-transport retries and rate limit; `ladder` owns the transports and the climb to the next one when a page is refused.
@@ -124,7 +124,7 @@ curl_cffi, Patchright, and Nodriver are imported inside the function that needs 
 - Import names (`from uyedig.core import Dossier`), except stdlib and third-party packages conventionally used as namespaces (`import asyncio`, `import httpx`).
 - A module or package whose name starts with `_` is imported only from its parent package and that package's subpackages.
 - Import order: stdlib, third-party, first-party.
-- Every package with more than one module has a layers contract, so imports cannot form cycles.
+- Every package with more than one module has a layers contract, so imports cannot form cycles. The contract is exhaustive: a new module is added to its layers.
 
 ### R9. Code outside the package
 

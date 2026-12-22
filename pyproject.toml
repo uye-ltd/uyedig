@@ -285,6 +285,7 @@ ignore_imports = ["uyedig -> uyedig.sources", "uyedig -> uyedig.sources.lookup"]
 [[tool.importlinter.contracts]]
 name = "R5: core modules"
 type = "layers"
+exhaustive = true
 containers = ["uyedig.core"]
 layers = [
     "orchestrator | select",
@@ -295,6 +296,7 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "R4: sources modules"
 type = "layers"
+exhaustive = true
 containers = ["uyedig.sources"]
 layers = [
     "lookup",
@@ -316,12 +318,14 @@ modules = ["uyedig.sources.adapters.*"]
 [[tool.importlinter.contracts]]
 name = "R4: adapter package modules"
 type = "layers"
+exhaustive = true
 containers = ["uyedig.sources.adapters.*"]
 layers = ["adapter", "parse", "(models)"]
 
 [[tool.importlinter.contracts]]
 name = "R4: HTTP stack modules"
 type = "layers"
+exhaustive = true
 containers = ["uyedig.sources._http"]
 layers = [
     "client",
@@ -329,8 +333,22 @@ layers = [
     "sessions",
     "impersonate | browser | nodriver | flaresolverr | trawl | plain | cache",
     "remote",
-    "challenge | launch | profiles | ratelimit | retry | messages | solve | identity",
+    "challenge | closing | launch | profiles | ratelimit | retry | messages | solve | identity",
 ]
+
+[[tool.importlinter.contracts]]
+name = "R8: command modules"
+type = "layers"
+exhaustive = true
+containers = ["uyedig.cli"]
+layers = ["app", "render_runs", "render", "markdown", "text | settings"]
+
+[[tool.importlinter.contracts]]
+name = "R8: logging modules"
+type = "layers"
+exhaustive = true
+containers = ["uyedig.logs"]
+layers = ["runs", "setup", "settings"]
 
 [[tool.importlinter.contracts]]
 name = "R3: applications use the library only through the uyedig public API"
