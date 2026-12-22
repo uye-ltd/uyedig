@@ -42,16 +42,16 @@ Facts have a `scope`: `recording`, `work`, `release`, `release_group`, `artist`,
 
 | List | Item fields |
 |------|-------------|
-| `tags` | `name`, `kind` (`genre`, `style`, `mood`, `theme`, `descriptor`, `tag`), `weight` (0–1, the source's own weighting, when it has one) |
-
-An episode genre tag has `context_url` set to the episode URL. It describes the episode, not the recording, and does not merge with the recording's own genre tag.
+| `tags` | `name`, `kind` (`genre`, `style`, `mood`, `theme`, `descriptor`, `tag`, `secondary_genre`), `weight` (0–1, the source's own weighting, when it has one) |
 | `credits` | `role`, `name`, `detail` (instruments or tracks the credit covers) |
-| `texts` | `kind` (`review`, `editorial`, `label`, `shop`, `wiki`, `user`, `broadcast`), `body`, `title`, `author`, `publication`, `date`, `rating` (`value`, `scale`, `text`), `language` |
+| `texts` | `kind` (`review`, `editorial`, `label`, `shop`, `wiki`, `user`, `broadcast`, `lyrics`), `body`, `title`, `author`, `publication`, `date`, `rating` (`value`, `scale`, `text`), `language` |
 | `relations` | `kind`, `target` (`type`, `name`, `artist`, `date`, `url`, `ids`), `note` |
 | `metrics` | `kind` (`listens`, `listeners`, `likes`, `reposts`, `popularity`, `user_score`, `rating_votes`), `value`, `scale` (highest possible value, when bounded) |
 | `links` | `service`, `url`, `target` (`track`, `album`, `artist`, `label`, `other`), `preview_url` |
 | `review_links` | `publication`, `url`, `sources`; review pages passed to later press lookups |
 | `artwork` | `kind` (`front`, `back`, `artist`, `other`), `url`, `width` and `height` in pixels when known, `thumbnail_url` |
+
+An episode genre tag has `context_url` set to the episode URL. It describes the episode, not the recording, and does not merge with the recording's own genre tag.
 
 A `broadcast` text is a radio host's note on a play, with the host as `author` and the station and program as `publication`. Metrics are counts or scores one source reports, such as Spotify's `popularity` on a scale of 100; they are never combined across sources. A `label` text is also what the uploader of a SoundCloud upload wrote about it, with the uploader as `author`.
 
@@ -79,8 +79,10 @@ Relation kinds are directional:
 | `cover_of`, `covered_by` | The original it covers; covers of it |
 | `remix_of`, `remixed_by` | The original it remixes; remixes of it |
 | `samples`, `sampled_by` | What it samples; what samples it |
+| `interpolates`, `interpolated_by` | What it replays or borrows from without sampling; what does so with it |
 | `reposted_by` | Accounts that reposted the upload (SoundCloud) |
 | `charted_by` | DJ charts that list the track, with the DJ as the target's artist (Beatport) |
+| `charted_in` | Charts that rank the record; `note` holds the position (Rate Your Music) |
 | `similar` | Similar records or artists according to a source |
 | `similar_artist_recording` | Recordings by artists similar to the record's artist (ListenBrainz LB Radio), with `artist` scope |
 | `other_version` | Another version of the same work, kept apart from the identity |
@@ -105,7 +107,7 @@ Genius song lyrics appear as a full `lyrics` text with `work` scope when the pag
 ## Errors
 
 
-`errors` lists sources that contributed nothing or only part of what they could. Each has `source`, `kind`, `reason`, and sometimes `url`. A `blocked` error also has `access` with the API flag, configured HTML transport order, and browser mode of that lookup. Terminal and Markdown errors show this in an Access column.
+`errors` lists sources that contributed nothing or only part of what they could. Each has `source`, `kind`, `reason`, and sometimes `url` and `status`, the HTTP status of the failed response. A `blocked` error also has `access` with the API flag, configured HTML transport order, and browser mode of that lookup. Terminal and Markdown errors show this in an Access column.
 
 | Kind | Meaning |
 |------|---------|
@@ -124,7 +126,7 @@ Sources excluded with `--exclude`, left out of `--sources` or of the default set
 
 | Code | Meaning |
 |------|---------|
-| 0 | A source identified the record (`identity.title` is set) |
+| 0 | A source identified the record (`identity.title`, or `identity.name` for an artist or label, is set) |
 | 1 | Unexpected error |
 | 2 | Usage or configuration error |
 | 3 | Nothing matched the query |
