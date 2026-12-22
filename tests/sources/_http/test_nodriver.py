@@ -1209,3 +1209,84 @@ async def test_only_nodriver_s_own_profile_is_removed(
     assert (profile == given) is kept
     assert await asyncio.to_thread(profile.exists) is kept
     assert (given / "Cookies").exists()
+
+
+async def never(*args: object, **options: object) -> object:
+    """Answer nothing, as a hung Chrome does."""
+    return await asyncio.get_running_loop().create_future()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "owner", "command"),
+    [
+        (BrowserMode.HEADED, "browser", "get"),
+        (BrowserMode.HIDDEN, "browser", "update_targets"),
+        (BrowserMode.HIDDEN, "tab", "send"),
+        (BrowserMode.HEADED, "tab", "send"),
+        (BrowserMode.HEADED, "tab", "get_content"),
+        (BrowserMode.HEADED, "tab", "bring_to_front"),
+    ],
+)
+async def test_a_hung_browser_is_a_transport_error(
+    scenario: Scenario,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: BrowserMode,
+    owner: str,
+    command: str,
+) -> None:
+    scenario.tab.content = "<script>sucuri_cloudproxy_js=''</script>"
+    fetcher = NodriverFetcher(timeout=0.05, max_bytes=100, mode=mode, challenge_wait=0)
+    browser = await fetcher._open()
+    monkeypatch.setattr(browser if owner == "browser" else scenario.tab, command, never)
+
+    async with asyncio.timeout(5):
+        with pytest.raises(TransportError, match="did not answer"):
+            await fetcher.fetch(PAGE)
+
+    assert scenario.tab.closed is (owner == "tab")
+
+
+@pytest.mark.asyncio
+async def test_a_hung_launch_is_a_transport_error(
+    scenario: Scenario,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(nodriver_module, "_LAUNCH_SECONDS", 0.05)
+    scenario.launch_hangs = True
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+
+    with pytest.raises(TransportError, match="browser launch failed"):
+        await fetcher.fetch(PAGE)
+
+    assert scenario.browsers[0].stopped
+
+
+@pytest.mark.asyncio
+async def test_a_hung_tab_that_cannot_be_closed_keeps_its_response(
+    scenario: Scenario,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(scenario.tab, "close", never)
+    fetcher = NodriverFetcher(timeout=0.05, max_bytes=100)
+
+    async with asyncio.timeout(5):
+        response = await fetcher.fetch(PAGE)
+
+    assert response.status == 200
+
+
+@pytest.mark.asyncio
+async def test_a_tab_cancelled_while_it_is_prepared_is_closed(
+    scenario: Scenario,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100, mode=BrowserMode.HIDDEN)
+    await fetcher._open()
+    monkeypatch.setattr(scenario.tab, "send", never)
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await fetcher.fetch(PAGE)
+
+    assert scenario.tab.closed

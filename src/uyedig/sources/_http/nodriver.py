@@ -3,7 +3,7 @@ import contextlib
 import logging
 import re
 import shutil
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -141,7 +141,22 @@ _WIDGET = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/"
 _REFUSED_TARGET = "remote debugging"
 _KEEPER_RETRY_SECONDS = 0.1
 
+# Longest start of Chrome; Nodriver waits for its first answer without a limit.
+_LAUNCH_SECONDS = 30.0
+
 logger = logging.getLogger(__name__)
+
+
+async def _within[T](seconds: float, command: Awaitable[T]) -> T:
+    """Wait for a browser command; a hung Chrome never answers, and Nodriver sets no limit.
+
+    The adapter's timeout does not cover this: it is paused while a visible browser works.
+    """
+    try:
+        async with asyncio.timeout(seconds):
+            return await command
+    except TimeoutError as error:
+        raise TimeoutError(f"Chrome did not answer within {seconds:g} s") from error
 
 
 def _hidden_config(module: object, options: dict[str, object]) -> object:
@@ -221,10 +236,10 @@ class _TabView:
     async def read(self) -> solve.State | None:
         """Return what the tab shows, or None while it has no document to read."""
         try:
-            content = await asyncio.wait_for(self._tab.get_content(), timeout=self._timeout)
-            value = await asyncio.wait_for(
+            content = await _within(self._timeout, self._tab.get_content())
+            value = await _within(
+                self._timeout,
                 self._tab.evaluate(solve.PAGE_STATE, return_by_value=True),
-                timeout=self._timeout,
             )
         except self._protocol_error:
             return None
@@ -261,29 +276,37 @@ class _TabView:
     async def identity(self) -> identity.PageIdentity | None:
         """Return what the tab reports of its browser; a page that cannot be read gives none."""
         try:
-            value = await self._tab.evaluate(
-                identity.READ, await_promise=True, return_by_value=True
+            value = await _within(
+                self._timeout,
+                self._tab.evaluate(identity.READ, await_promise=True, return_by_value=True),
             )
         except self._errors:
             return None
         return identity.decode(value)
 
+    async def _send(self, target: _Tab | _Frame, command: object) -> object:
+        return await _within(self._timeout, target.send(command))
+
     async def checkbox(self) -> solve.Point | None:
         """Return the center of the Turnstile checkbox, which has a target of its own."""
         dom = vars(self._cdp["dom"])
         try:
-            root = cast(_Node, await self._tab.send(dom["get_document"](depth=-1, pierce=True)))
+            root = cast(
+                _Node, await self._send(self._tab, dom["get_document"](depth=-1, pierce=True))
+            )
             widget = _find(root, "IFRAME", "src", _WIDGET)
             if widget is None or (frame := await self._widget_frame()) is None:
                 return None
-            quads = await self._tab.send(
+            quads = await self._send(
+                self._tab,
                 dom["get_content_quads"](backend_node_id=widget.backend_node_id),
             )
-            inner = cast(_Node, await frame.send(dom["get_document"](depth=-1, pierce=True)))
+            inner = cast(_Node, await self._send(frame, dom["get_document"](depth=-1, pierce=True)))
             checkbox = _find(inner, "INPUT", "type", "checkbox")
             if checkbox is None:
                 return None
-            boxes = await frame.send(
+            boxes = await self._send(
+                frame,
                 dom["get_content_quads"](backend_node_id=checkbox.backend_node_id),
             )
         except self._protocol_error:
@@ -298,7 +321,7 @@ class _TabView:
 
     async def _widget_frame(self) -> _Frame | None:
         if self._frame is None:
-            frames = await self._tab.get_frames()
+            frames = await _within(self._timeout, self._tab.get_frames())
             self._frame = next(
                 (frame for frame in frames if frame.target.url.startswith(_WIDGET)),
                 None,
@@ -318,20 +341,20 @@ class _TabView:
         input_ = vars(self._cdp["input_"])
         mouse = input_["dispatch_mouse_event"]
         for step in solve.mouse_path(point):
-            await self._tab.send(mouse("mouseMoved", x=step.x, y=step.y))
+            await self._send(self._tab, mouse("mouseMoved", x=step.x, y=step.y))
             await asyncio.sleep(solve.MOUSE_STEP_SECONDS)
         left = input_["MouseButton"]("left")
         press = {"x": point.x, "y": point.y, "button": left, "click_count": 1}
-        await self._tab.send(mouse("mousePressed", buttons=1, **press))
+        await self._send(self._tab, mouse("mousePressed", buttons=1, **press))
         await asyncio.sleep(solve.CLICK_SECONDS)
-        await self._tab.send(mouse("mouseReleased", buttons=0, **press))
+        await self._send(self._tab, mouse("mouseReleased", buttons=0, **press))
 
     async def aclose(self) -> None:
         """Close the connection to the widget's frame."""
         if self._frame is not None:
             frame, self._frame = self._frame, None
             with contextlib.suppress(*self._errors):
-                await frame.aclose()
+                await _within(self._timeout, frame.aclose())
 
 
 def _hints(module: object, seen: identity.PageIdentity) -> object:
@@ -444,7 +467,7 @@ class NodriverFetcher:
         try:
             create = cast(Callable[[object], _Browser], vars(module)["Browser"])
             self._browser = browser = create(self._config(module, args))
-            await browser.start()
+            await _within(_LAUNCH_SECONDS, browser.start())
         except FileNotFoundError as error:
             raise ConfigurationError(MISSING_BROWSER) from error
         except Exception as error:  # Browser.start raises a bare Exception
@@ -496,8 +519,8 @@ class NodriverFetcher:
         tab.add_handler(network["ResponseReceived"], record)
         view = _TabView(tab, module, responses, self._timeout)
         try:
-            await asyncio.wait_for(tab.send(network["enable"]()), timeout=self._timeout)
-            await asyncio.wait_for(tab.send(navigate(request.full_url)), timeout=self._timeout)
+            await _within(self._timeout, tab.send(network["enable"]()))
+            await _within(self._timeout, tab.send(navigate(request.full_url)))
             response = await self._ready_response(tab, view, request.required_marker)
         except _ErrorStatus as error:
             return error.response
@@ -505,8 +528,7 @@ class NodriverFetcher:
             raise TransportError(f"{type(error).__name__}: {error}") from error
         finally:
             await view.aclose()
-            with contextlib.suppress(*errors):
-                await tab.close()
+            await self._close_tab(tab, module)
         if len(response.content) > self._max_bytes:
             raise ResponseTooLargeError(f"response is larger than {self._max_bytes} bytes")
         return response
@@ -523,7 +545,8 @@ class NodriverFetcher:
         deadline = loop.time() + self._timeout
         while True:
             try:
-                await browser.send(target["create_target"]("about:blank", hidden=True))
+                keeper = target["create_target"]("about:blank", hidden=True)
+                await _within(self._timeout, browser.send(keeper))
             except errors as error:
                 if _REFUSED_TARGET not in str(error) or loop.time() >= deadline:
                     raise TransportError(
@@ -535,37 +558,53 @@ class NodriverFetcher:
 
     async def _new_tab(self, browser: _Browser, module: object) -> _Tab:
         """Open a tab; a hidden browser opens a hidden target, which has no window."""
-        if self._mode is not BrowserMode.HIDDEN:
-            tab = await browser.get("about:blank", new_tab=True)
-        else:
+        hidden = self._mode is BrowserMode.HIDDEN
+        if hidden:
             tab = await self._hidden_tab(browser, module)
-        await self._prepare(browser, module, tab)
+        else:
+            tab = await _within(self._timeout, browser.get("about:blank", new_tab=True))
+        try:
+            if hidden:
+                await self._size(module, tab)
+            await self._prepare(browser, module, tab)
+        except BaseException:
+            await self._close_tab(tab, module)
+            raise
         return tab
 
+    async def _close_tab(self, tab: _Tab, module: object) -> None:
+        with contextlib.suppress(*_errors(module)):
+            await _within(self._timeout, tab.close())
+
     async def _hidden_tab(self, browser: _Browser, module: object) -> _Tab:
-        cdp = vars(vars(module)["cdp"])
-        target_id = await browser.send(
-            vars(cdp["target"])["create_target"]("about:blank", hidden=True),
+        create = vars(vars(vars(module)["cdp"])["target"])["create_target"]
+        target_id = await _within(
+            self._timeout,
+            browser.send(create("about:blank", hidden=True)),
         )
-        await browser.update_targets()
+        await _within(self._timeout, browser.update_targets())
         tab = next((tab for tab in browser.targets if tab.target.target_id == target_id), None)
         if tab is None:
             raise TransportError("Chrome closed its hidden tab")
-
-        # Without a window the page measures 0x0 and has no focus; it gets the size the
-        # window would have, on the real screen at its real scale.
-        emulation = vars(cdp["emulation"])
-        width, _, height = self._window_size.partition("x")
-        await tab.send(emulation["set_focus_emulation_enabled"](enabled=True))
-        await tab.send(
-            emulation["set_device_metrics_override"](
-                width=int(width),
-                height=int(height),
-                device_scale_factor=0,
-                mobile=False,
-            ),
-        )
         return tab
+
+    async def _size(self, module: object, tab: _Tab) -> None:
+        """Give a hidden tab focus and the size its window would have.
+
+        Without a window the page measures 0x0 and has no focus; the size is on the real screen
+        at its real scale.
+        """
+        emulation = vars(vars(vars(module)["cdp"])["emulation"])
+        width, _, height = self._window_size.partition("x")
+        focus = emulation["set_focus_emulation_enabled"](enabled=True)
+        await _within(self._timeout, tab.send(focus))
+        metrics = emulation["set_device_metrics_override"](
+            width=int(width),
+            height=int(height),
+            device_scale_factor=0,
+            mobile=False,
+        )
+        await _within(self._timeout, tab.send(metrics))
 
     async def _prepare(self, browser: _Browser, module: object, tab: _Tab) -> None:
         """Give a tab the identity its headless browser presents, before its first navigation."""
@@ -579,27 +618,30 @@ class NodriverFetcher:
             return
         cdp = vars(vars(module)["cdp"])
         network = vars(cdp["network"])["set_user_agent_override"]
-        await tab.send(network(mask.user_agent, user_agent_metadata=_hints(module, mask)))
+        override = network(mask.user_agent, user_agent_metadata=_hints(module, mask))
+        await _within(self._timeout, tab.send(override))
 
     async def _read_mask(self, browser: _Browser, module: object) -> identity.PageIdentity | None:
         """Read once what this headless browser presents: its profile's identity, or its own."""
         errors = _errors(module)
         navigate = vars(vars(vars(module)["cdp"])["page"])["navigate"]
         kept = identity.load(self._profile_dir) if self._profile_dir is not None else None
-        tab = await browser.get("about:blank", new_tab=True)
+        tab = await _within(self._timeout, browser.get("about:blank", new_tab=True))
         try:
-            own: object = await tab.evaluate(identity.USER_AGENT, return_by_value=True)
+            own: object = await _within(
+                self._timeout,
+                tab.evaluate(identity.USER_AGENT, return_by_value=True),
+            )
             if kept is not None and isinstance(own, str) and identity.belongs_to(kept, own):
                 logger.info("headless Nodriver presents the identity its profile kept")
                 return kept
-            await tab.send(navigate(identity.OWN_PAGE))
+            await _within(self._timeout, tab.send(navigate(identity.OWN_PAGE)))
             seen = await self._own_identity(tab)
         except errors as error:
             logger.warning("headless Nodriver is not masked: %s", error)
             return None
         finally:
-            with contextlib.suppress(*errors):
-                await tab.close()
+            await self._close_tab(tab, module)
         if self._profile_dir is not None:
             identity.discard(self._profile_dir)
         logger.info("headless Nodriver presents its own identity without the headless tokens")
@@ -610,7 +652,10 @@ class NodriverFetcher:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._timeout
         while True:
-            value = await tab.evaluate(identity.READ, await_promise=True, return_by_value=True)
+            value = await _within(
+                self._timeout,
+                tab.evaluate(identity.READ, await_promise=True, return_by_value=True),
+            )
             if (seen := identity.decode(value)) is not None:
                 return seen
             if loop.time() >= deadline:
@@ -640,7 +685,7 @@ class NodriverFetcher:
         await self._keep_identity(view)
         if self._mode is BrowserMode.HEADED and state.challenge in SOLVABLE_CHALLENGES:
             async with pause_adapter_timeout(), self._front:
-                await tab.bring_to_front()
+                await _within(self._timeout, tab.bring_to_front())
                 logger.warning(SOLVE_PROMPT, view.response.url, self._manual_challenge_wait)
                 manual = solve.Wait(self._timeout, self._manual_challenge_wait, None, shared=False)
                 await solve.settle(view, marker, manual)
@@ -652,7 +697,7 @@ class NodriverFetcher:
             browser = self._browser
             process = browser._process
             with contextlib.suppress(*_errors(_module())):
-                await browser.aclose()
+                await _within(self._timeout, browser.aclose())
             browser.stop()
             if process is not None:
                 await stop_process(process)
