@@ -10,6 +10,7 @@ from .client import (
     RequestSkippedError,
     escalation_steps,
     guard_requests,
+    missing_extras,
     route,
     route_profile,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "escalation_steps",
     "guard_requests",
     "launch_proxy",
+    "missing_extras",
     "open_cache",
     "parse_retry_after",
     "redact",

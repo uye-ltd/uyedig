@@ -12,13 +12,18 @@ from uyedig.core import (
     NotFoundError,
     RateLimitedError,
     SourceError,
+    SourceState,
     pause_adapter_timeout,
 )
 from uyedig.core.deadline import adapter_deadline
 from uyedig.sources import LookupConfig, _adapter
 from uyedig.sources._adapter import HttpAdapter
 from uyedig.sources._http import HttpResources
+from uyedig.sources.adapters.bandcamp import BandcampAdapter
+from uyedig.sources.adapters.boomkat import BoomkatAdapter
+from uyedig.sources.adapters.genius import GeniusAdapter
 from uyedig.sources.adapters.kexp import KexpAdapter
+from uyedig.sources.adapters.phonica import PhonicaAdapter
 
 pytestmark = pytest.mark.asyncio
 
@@ -195,3 +200,54 @@ async def test_aclose_closes_every_client_even_when_one_fails() -> None:
 
     assert sorted(closed) == ["main", "other"]
     assert adapter._extra_clients == {}
+
+
+@pytest.mark.parametrize(
+    ("adapter_type", "detail"),
+    [
+        (PhonicaAdapter, "needs the 'browser' extra"),
+        (BoomkatAdapter, "needs the 'browser' or 'nodriver' extra"),
+    ],
+)
+async def test_an_adapter_with_no_installed_transport_misses_an_extra(
+    adapter_type: type[HttpAdapter],
+    detail: str,
+) -> None:
+    status = adapter_type(LookupConfig(), HttpResources(installed=lambda _: False)).status()
+
+    assert (status.state, status.detail) == (SourceState.MISSING_EXTRA, detail)
+
+
+async def test_one_installed_transport_is_enough() -> None:
+    resources = HttpResources(installed=lambda package: package == "nodriver")
+
+    assert BoomkatAdapter(LookupConfig(), resources).status().ready
+
+
+@pytest.mark.parametrize("adapter_type", [KexpAdapter, BandcampAdapter, GeniusAdapter])
+async def test_an_adapter_with_an_api_client_needs_no_extra(
+    adapter_type: type[HttpAdapter],
+) -> None:
+    config = LookupConfig.model_validate(
+        {
+            "sources": {
+                "genius": {"token": "t", "html_transports": ["browser"]},
+                "bandcamp": {"html_transports": ["browser"]},
+            }
+        }
+    )
+
+    assert adapter_type(config, HttpResources(installed=lambda _: False)).status().ready
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"sources": {"phonica": {"html_transports": ["browser", "httpx"]}}},
+        {"http": {"browser_backend": "trawl", "trawl_url": "http://solver.example"}},
+    ],
+)
+async def test_plain_and_remote_transports_need_no_extra(changes: dict[str, object]) -> None:
+    config = LookupConfig.model_validate(changes)
+
+    assert PhonicaAdapter(config, HttpResources(installed=lambda _: False)).status().ready

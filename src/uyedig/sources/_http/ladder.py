@@ -159,16 +159,26 @@ class Ladder:
             return f"{step}[{self._mode}]"
         return str(step)
 
-    def _next_step(self, level: int, first: int, notes: list[str]) -> Escalation | None:
-        """Return the transport at `level`, or None when the ladder ends there.
+    def _next_step(
+        self,
+        steps: list[Escalation],
+        level: int,
+        first: int,
+        notes: list[str],
+    ) -> Escalation | None:
+        """Return the transport at `level` of a request's steps, or None when they end there.
+
+        Transports that another request dropped meanwhile leave the steps.
 
         A browser after the request's first transport is not started when less adapter time
         is left than one page load: it would turn a blocked source into a timeout, so the
         request ends with what it has. Plain clients answer in seconds and always run.
         """
-        if level >= len(self._steps):
+        while level < len(steps) and steps[level] not in self._steps:
+            del steps[level]
+        if level >= len(steps):
             return None
-        step = self._steps[level]
+        step = steps[level]
         if level == first or step not in BROWSER_STEPS:
             return step
         left = adapter_time_left()
@@ -288,16 +298,18 @@ class Ladder:
         challenge_reason: str | None = None
         notes: list[str] = []
         incomplete = False
+        # The request's own copy: parallel requests may drop transports while it waits.
+        steps = list(self._steps)
         level = first = self._start_level(request, safe_url)
         while (
             not (stop_on_challenge and challenge_reason)
-            and (step := self._next_step(level, first, notes)) is not None
+            and (step := self._next_step(steps, level, first, notes)) is not None
         ):
             try:
                 response = await self._try_step(step, request, safe_url, exchange)
             except TransportError as error:
                 error.url = error.url or safe_url
-                if level == len(self._steps) - 1 and challenge_reason is None:
+                if level == len(steps) - 1 and challenge_reason is None:
                     raise
                 notes.append(f"{self._label(step)} failed: {error}")
                 incomplete = True
@@ -308,7 +320,8 @@ class Ladder:
                 error.url = error.url or safe_url
                 raise
             except ConfigurationError as error:
-                await self._drop_step(level, error)
+                del steps[level]
+                await self._drop_step(step, error)
                 continue
             self._remember(exchange, response)
             label = self._label(step)
@@ -317,7 +330,7 @@ class Ladder:
                 response, safe_url, label, exchange.route or "", request.required_marker
             )
             if problem is None:
-                self._level = level
+                self._settle(step)
                 return response
             reason, challenge = problem
             challenge_reason = reason if challenge else challenge_reason
@@ -327,9 +340,10 @@ class Ladder:
                 trace(logger, TraceEvent.HTTP_HEADED_FALLBACK, url=safe_url, fetcher=label)
                 continue
             level += 1
-        incomplete |= not (stop_on_challenge and challenge_reason) and level < len(self._steps)
+        incomplete |= not (stop_on_challenge and challenge_reason) and level < len(steps)
         kind = _failure_type(challenge_reason is not None, incomplete)
-        raise self._failure(kind, challenge_reason or reason, tried, notes, safe_url)
+        detail = challenge_reason or reason or "no usable transport"
+        raise self._failure(kind, detail, tried, notes, safe_url)
 
     @staticmethod
     def _remember(exchange: Exchange, response: Response) -> None:
@@ -337,7 +351,14 @@ class Ladder:
         if response.remote is not None:
             exchange.remote = response.remote
 
+    def _settle(self, step: Escalation) -> None:
+        """Start later requests at the transport that worked, unless it was dropped meanwhile."""
+        if step in self._steps:
+            self._level = self._steps.index(step)
+
     def _start_level(self, request: Request, safe_url: str) -> int:
+        if not self._steps:
+            return 0
         step = self._steps[self._level]
         if step in REMOTE_HTML_STEPS and self._remote_skip(step, request, safe_url):
             return 0
@@ -353,8 +374,9 @@ class Ladder:
     ) -> SourceError:
         """Build the error that ends a ladder; a block some transport did not meet is not cached."""
         messages = [*self._unavailable, *notes]
-        unavailable = f"; {'; '.join(messages)}" if messages else ""
-        return kind(f"{detail} (tried {', '.join(tried)}{unavailable})", url=url)
+        if tried:
+            messages.insert(0, f"tried {', '.join(tried)}")
+        return kind(f"{detail} ({'; '.join(messages)})" if messages else detail, url=url)
 
     def _problem(
         self,
@@ -388,13 +410,16 @@ class Ladder:
             return "required page state missing", False
         return None
 
-    async def _drop_step(self, level: int, error: ConfigurationError) -> None:
-        """Skip one unavailable transport and continue with the next."""
-        step = self._steps[level]
-        trace(logger, TraceEvent.HTTP_STEP_DROPPED, step=step, reason=str(error))
-        self._unavailable.append(f"{step} unavailable: {error}")
-        del self._steps[level]
-        self._level = min(self._level, max(len(self._steps) - 1, 0))
+    async def _drop_step(self, step: Escalation, error: ConfigurationError) -> None:
+        """Remove an unavailable transport, unless a parallel request already did."""
+        if step in self._steps:
+            trace(logger, TraceEvent.HTTP_STEP_DROPPED, step=step, reason=str(error))
+            self._unavailable.append(f"{step} unavailable: {error}")
+            level = self._steps.index(step)
+            del self._steps[level]
+            if level < self._level:
+                self._level -= 1
+            self._level = min(self._level, max(len(self._steps) - 1, 0))
         if (fetcher := self._escalated.pop(step, None)) is not None:
             await fetcher.aclose()
 

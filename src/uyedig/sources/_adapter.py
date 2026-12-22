@@ -23,7 +23,14 @@ from uyedig.core import (
     adapter_reserve,
     with_kind,
 )
-from uyedig.sources._http import ClientSpec, HttpClient, HttpResources, Profile
+from uyedig.sources._http import (
+    ClientSpec,
+    HttpClient,
+    HttpResources,
+    Profile,
+    escalation_steps,
+    missing_extras,
+)
 from uyedig.sources.config import ClientSettings, LookupConfig, SourceSettings
 from uyedig.sources.services import service_of
 
@@ -100,6 +107,15 @@ class HttpAdapter(ABC):
         """Describe a missing credential the adapter cannot run without, if any."""
         return None
 
+    def _missing_extras(self) -> list[str]:
+        """Return the extras of which the adapter needs one to run; none when it can run."""
+        if {self.profile, *self.additional_profiles} != {Profile.BROWSER}:
+            return []
+        transports = self.client_settings.html_transports
+        if escalation_steps(transports, self.resources.installed):
+            return []
+        return list(missing_extras(transports, self.resources.installed).values())
+
     def status(self) -> SourceStatus:
         """Report whether the adapter is enabled and has what it needs."""
         if not self.settings.enabled:
@@ -109,6 +125,14 @@ class HttpAdapter(ABC):
                 source=self.name,
                 state=SourceState.DISABLED,
                 detail="no permitted HTML transports",
+            )
+        extras = self._missing_extras()
+        if extras:
+            names = " or ".join(f"'{extra}'" for extra in extras)
+            return SourceStatus(
+                source=self.name,
+                state=SourceState.MISSING_EXTRA,
+                detail=f"needs the {names} extra",
             )
         missing = self.missing_credential()
         if missing is not None:

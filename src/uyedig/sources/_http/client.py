@@ -100,10 +100,17 @@ _TOO_MANY_REQUESTS = 429
 # Length of the body excerpt traced for a refusal that names no known protection.
 _SNIPPET_CHARS = 160
 
-# Extras that provide each escalation step.
+# Packages that each escalation step imports.
 _EXTRA_PACKAGES = {
     Escalation.IMPERSONATE: "curl_cffi",
     Escalation.BROWSER: "patchright",
+    Escalation.NODRIVER: "nodriver",
+}
+
+# Extras of uyedig that install those packages.
+_EXTRAS = {
+    Escalation.IMPERSONATE: "stealth",
+    Escalation.BROWSER: "browser",
     Escalation.NODRIVER: "nodriver",
 }
 
@@ -178,6 +185,15 @@ def escalation_steps(
     return [
         step for step in selected if step not in _EXTRA_PACKAGES or installed(_EXTRA_PACKAGES[step])
     ]
+
+
+def missing_extras(
+    selected: tuple[Escalation, ...],
+    installed: Callable[[str], bool] = _installed,
+) -> dict[Escalation, str]:
+    """Return the source's transports whose package is missing, with the extra of each."""
+    available = escalation_steps(selected, installed)
+    return {step: _EXTRAS[step] for step in selected if step not in available}
 
 
 def route(proxy: str | None) -> str:
@@ -336,9 +352,11 @@ class HttpClient:
         )
         unavailable = (
             [
-                f"{step} unavailable: install {_EXTRA_PACKAGES[step]}"
-                for step in settings.html_transports
-                if step not in steps and step is not Escalation.HTTPX
+                f"{step} unavailable: install the '{extra}' extra"
+                for step, extra in missing_extras(
+                    settings.html_transports,
+                    resources.installed,
+                ).items()
             ]
             if spec.profile is Profile.BROWSER
             else []
