@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.11.1 (2026-12-22)
+
+### Fix
+
+- **sources**: keep found facts when an optional request or a close fails
+- **http**: wait out short rate limits and keep queueing off the adapter budget
+- **sources**: keep error bodies out of the response cache
+- **http**: report missing transports instead of failing on an empty ladder
+
+### Refactor
+
+- **sources**: share the review lookup and drop a source name from the HTTP client
+
+### Perf
+
+- **cache**: clean expired responses through an index
+
 ## v0.11.0 (2026-12-19)
 
 ### Feat
