@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 _SELECT = "select url, status, headers, content from responses where key = ? and expires >= ?"
 _UNKNOWN_STATUS = 0
 _STALE_WINDOW = 86400
+
+# Seconds between removals of expired rows while a cache is open.
+_PURGE_INTERVAL = 3600
 _SELECT_USABLE = _SELECT + " and (status = 0 or status between 200 and 299) and length(content) > 0"
 _SCHEMA = """
 create table if not exists responses (
@@ -72,13 +75,16 @@ class ResponseCache:
                 self._connection.execute(_SCHEMA)
                 self._connection.execute(_RATE_LIMIT_SCHEMA)
                 self._connection.execute(_EXPIRES_INDEX)
-                self._connection.execute(
-                    _DELETE_EXPIRED,
-                    {"now": clock(), "stale_window": _STALE_WINDOW},
-                )
+                self._purge()
         except (OSError, sqlite3.Error) as error:
             message = f"cannot open the response cache at {path}: {error}"
             raise ConfigurationError(message) from error
+
+    def _purge(self) -> None:
+        """Delete the expired rows within the caller's transaction."""
+        now = self._clock()
+        self._connection.execute(_DELETE_EXPIRED, {"now": now, "stale_window": _STALE_WINDOW})
+        self._purge_at = now + _PURGE_INTERVAL
 
     def _get(self, key: str, allow_stale: bool) -> Response | None:
         cutoff = self._clock()
@@ -111,6 +117,8 @@ class ResponseCache:
                     self._clock() + ttl,
                 ),
             )
+            if self._clock() >= self._purge_at:
+                self._purge()
 
     async def get(self, key: str, *, allow_stale: bool = False) -> Response | None:
         """Return a fresh response, or allow a successful body up to one day past expiry."""
@@ -165,8 +173,13 @@ class ResponseCache:
             logger.warning("rate-limit cache write failed", exc_info=True)
 
     def close(self) -> None:
-        """Close the database."""
-        self._connection.close()
+        """Close the database once no thread uses it.
+
+        A cancelled lookup leaves its query running, and closing SQLite under it crashes the
+        interpreter.
+        """
+        with self._lock:
+            self._connection.close()
 
 
 def open_cache(

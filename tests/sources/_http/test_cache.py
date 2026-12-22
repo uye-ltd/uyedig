@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 from uyedig.core import ConfigurationError
 from uyedig.sources import CacheSettings
 from uyedig.sources._http import Request, Response, ResponseCache, cache_key, open_cache
-from uyedig.sources._http.cache import _DELETE_EXPIRED
+from uyedig.sources._http.cache import _DELETE_EXPIRED, _PURGE_INTERVAL, _STALE_WINDOW
 
 REQUEST = Request("GET", "https://ws.audioscrobbler.com/2.0/", (("method", "track.getInfo"),))
 
@@ -186,3 +187,42 @@ def test_cleanup_searches_the_expiry_index(tmp_path: Path) -> None:
         ).fetchall()
 
     assert any("USING INDEX responses_expires" in detail for *_, detail in plan)
+
+
+def test_closing_waits_for_a_running_query(tmp_path: Path) -> None:
+    # Closing SQLite under a query of a cancelled lookup's thread crashes the interpreter.
+    cache = ResponseCache(tmp_path / "cache.sqlite")
+    closer = threading.Thread(target=cache.close)
+
+    with cache._lock:
+        closer.start()
+        closer.join(timeout=0.1)
+        waited = closer.is_alive()
+        cache._connection.execute("select 1")
+    closer.join()
+
+    assert waited
+
+
+@pytest.mark.asyncio
+async def test_an_open_cache_removes_expired_rows_once_an_interval(tmp_path: Path) -> None:
+    clock = Clock()
+    path = tmp_path / "cache.sqlite"
+    cache = ResponseCache(path, clock=clock)
+    page = Response(url="https://x/1", status=200, content=b"x")
+    missing = Response(url="https://x/2", status=404, content=b"")
+
+    async def keys_after(seconds: float, key: str) -> set[str]:
+        clock.now += seconds
+        await cache.put(key, page, ttl=10 * _STALE_WINDOW)
+        with closing(sqlite3.connect(path)) as connection:
+            return {row[0] for row in connection.execute("select key from responses")}
+
+    await cache.put("page", page, ttl=60)
+    await cache.put("missing", missing, ttl=60)
+
+    assert await keys_after(_PURGE_INTERVAL - 1, "a") == {"page", "missing", "a"}
+    assert await keys_after(1, "b") == {"page", "a", "b"}
+    assert await cache.get("page", allow_stale=True) is not None
+    assert await keys_after(_STALE_WINDOW, "c") == {"a", "b", "c"}
+    cache.close()
