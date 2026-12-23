@@ -246,6 +246,13 @@ def _any_of(terms: Sequence[str]) -> str:
     return f"({' OR '.join(terms)})"
 
 
+def _written_type(reference: RecordKey) -> ReleaseType | None:
+    """Type named by the format word that the searched title leaves out."""
+    words = reference.title.removeprefix(reference.search_title).casefold().replace(".", "").split()
+    word = words[-1] if words else ""
+    return ReleaseType(word) if word in ReleaseType else None
+
+
 def release_queries(reference: RecordKey) -> list[str]:
     """Release searches for the hints of an album: by its codes, then by its other details.
 
@@ -253,7 +260,7 @@ def release_queries(reference: RecordKey) -> list[str]:
     """
     hints = reference.hints
     artist = f"artist:{phrase(reference.artist)}"
-    title = f"release:{phrase(reference.title)}"
+    title = f"release:{phrase(reference.search_title)}"
 
     codes = []
     for barcode in hints.barcodes:
@@ -305,7 +312,8 @@ def rank_releases(
 ) -> list[models.ReleaseGroupRef]:
     """Return the groups of the releases that match the reference, those that fit its hints first.
 
-    Equally fitting ones are ordered as release groups are, plain albums first.
+    Equally fitting ones are ordered as release groups are: the type written in the title
+    first, then plain albums.
     """
     matching = [
         (release, group, key)
@@ -314,6 +322,8 @@ def rank_releases(
         and compare(reference, key := _release_key(release, group)).verdict is Verdict.MATCH
     ]
     matching.sort(key=lambda m: (bool(m[1].secondary_types), _date_key(m[0].date)))
+    written = _written_type(reference)
+    matching.sort(key=lambda m: written in release_types(m[1]), reverse=True)
     matching.sort(key=lambda m: hint_rank(reference.hints, m[2].hints), reverse=True)
     groups: dict[str, models.ReleaseGroupRef] = {}
     for _, group, _ in matching:
@@ -327,7 +337,8 @@ def rank_release_groups(
 ) -> list[models.ReleaseGroup]:
     """Return the release groups that match the reference, plain albums first.
 
-    Groups whose first year and type agree with the hints of the reference go before the rest.
+    Groups whose first year and type agree with the hints of the reference go before the rest,
+    then those of the type written in its title.
     """
     matching = []
     for group in groups:
@@ -342,6 +353,8 @@ def rank_release_groups(
             matching.append((group, hint_rank(reference.hints, key.hints)))
 
     matching.sort(key=lambda m: (bool(m[0].secondary_types), _date_key(m[0].first_release_date)))
+    written = _written_type(reference)
+    matching.sort(key=lambda m: written in release_types(m[0]), reverse=True)
     matching.sort(key=lambda m: m[1], reverse=True)
     return [group for group, _ in matching]
 

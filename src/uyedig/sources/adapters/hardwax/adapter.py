@@ -32,7 +32,7 @@ class HardWaxAdapter(SearchPageAdapter):
 
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Search through the shop's JSON feed, which lists tracklists too."""
-        return f"{p.SITE}/feeds/search.json", {"find": f"{key.artist} {key.title}"}
+        return f"{p.SITE}/feeds/search.json", {"find": f"{key.artist} {key.search_title}"}
 
     def search_hits(self, content: bytes, url: str) -> list[SearchHit]:
         """Releases and their tracks from the search feed."""

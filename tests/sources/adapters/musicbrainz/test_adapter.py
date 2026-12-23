@@ -637,3 +637,28 @@ async def test_an_artist_survives_failed_releases() -> None:
 
     assert partial.candidate is not None
     assert len(partial.errors) == 1
+
+
+@pytest.mark.asyncio
+async def test_album_searches_leave_out_the_written_format_word() -> None:
+    asked: list[str] = []
+
+    def nothing(key: str) -> Route:
+        def route(request: httpx.Request) -> object:
+            asked.append(request.url.params["query"])
+            return {key: []}
+
+        return route
+
+    routes: dict[str, object] = {
+        "release": nothing("releases"),
+        "release-group": nothing("release-groups"),
+    }
+
+    with pytest.raises(NotFoundError):
+        await lookup(hinted(title="Amplified Heart EP", year=1994), routes)
+
+    assert asked == [
+        'release:"Amplified Heart" AND artist:"Everything but the Girl" AND (date:1994*)',
+        'releasegroup:"Amplified Heart" AND artist:"Everything but the Girl"',
+    ]

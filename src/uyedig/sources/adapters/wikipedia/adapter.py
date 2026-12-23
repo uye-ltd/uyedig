@@ -151,7 +151,7 @@ class WikipediaAdapter(HttpAdapter):
         """Find the item of the record by its title, type, and performer."""
         language = p.search_language(f"{key.artist} {key.title}")
         type_filter = f" {p.type_filter(key.kind)}" if key.kind is not None else ""
-        ids = await self._search_ids(f"{key.title}{type_filter}")
+        ids = await self._search_ids(f"{key.search_title}{type_filter}")
         if not ids:
             raise NotFoundError("no Wikidata item with this title")
 

@@ -508,3 +508,16 @@ async def test_a_failed_refinement_keeps_the_claims(failing: str) -> None:
 
     assert [t.name for t in partial.tags] == ["post-punk"]
     assert [error.source for error in partial.errors] == ["wikipedia"]
+
+
+@pytest.mark.asyncio
+async def test_album_search_leaves_out_the_written_format_word() -> None:
+    query = parse_query("Группа - Record EP", EntityKind.ALBUM)
+    seen: list[httpx.Request] = []
+    empty = make(seen, wikidata=lambda r: {"query": {"search": []}})
+
+    with pytest.raises(NotFoundError):
+        await empty.lookup(query, LookupContext(query=query))
+
+    search = next(r for r in seen if r.url.params.get("action") == "query")
+    assert search.url.params["srsearch"].startswith("Record haswbstatement:P31=")

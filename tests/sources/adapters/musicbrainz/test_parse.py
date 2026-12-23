@@ -426,3 +426,56 @@ def test_release_groups_rank_by_the_hinted_year_and_type() -> None:
     assert order(Hints(year=1994)) == ["single", "album", "best"]
     assert order(Hints(release_types=(ReleaseType.COMPILATION,)))[0] == "best"
     assert order(Hints(year=1234)) == ["album", "single", "best"]
+
+
+@pytest.mark.parametrize(
+    ("title", "hints", "expected"),
+    [
+        ("Come to Daddy EP", Hints(), ["ep", "single"]),
+        ("Come to Daddy - E.P.", Hints(), ["ep", "single"]),
+        ("Come to Daddy Single", Hints(), ["single", "ep"]),
+        ("Come to Daddy EP", Hints(release_types=(ReleaseType.SINGLE,)), ["single", "ep"]),
+    ],
+)
+def test_the_written_format_word_ranks_its_type_first(
+    title: str,
+    hints: Hints,
+    expected: list[str],
+) -> None:
+    fields = {"title": "Come to Daddy", "artist-credit": CREDIT}
+    types = {"single": "Single", "ep": "EP"}
+    # The type the query does not name comes first, so that only ranking can move it.
+    listed = list(reversed(expected))
+    groups = [
+        models.ReleaseGroup.model_validate(
+            fields | {"id": name, "primary-type": types[name], "first-release-date": "1997"},
+        )
+        for name in listed
+    ]
+    releases = [
+        models.Release.model_validate(
+            fields
+            | {
+                "id": name,
+                "date": "1997",
+                "release-group": {"id": name, "primary-type": types[name]},
+            },
+        )
+        for name in listed
+    ]
+    key = RecordKey("Everything but the Girl", title, EntityKind.ALBUM, hints=hints)
+
+    assert [found.id for found in p.rank_release_groups(key, groups)] == expected
+    assert [found.id for found in p.rank_releases(key, releases)] == expected
+
+
+@pytest.mark.parametrize("title", ["Come to Daddy", "Come to Daddy Mixtape"])
+def test_without_a_written_type_the_ranking_keeps_its_order(title: str) -> None:
+    fields = {"title": "Come to Daddy", "artist-credit": CREDIT}
+    groups = [
+        models.ReleaseGroup.model_validate(fields | {"id": kind, "primary-type": kind})
+        for kind in ("Single", "EP")
+    ]
+    key = RecordKey("Everything but the Girl", title, EntityKind.ALBUM)
+
+    assert [found.id for found in p.rank_release_groups(key, groups)] == ["Single", "EP"]

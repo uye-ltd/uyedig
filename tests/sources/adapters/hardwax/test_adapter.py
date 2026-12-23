@@ -315,3 +315,9 @@ def test_track_hits_rank_by_the_hinted_album() -> None:
     assert hinted is not None
     assert "1" in plain.url
     assert "2" in hinted.url
+
+
+def test_search_leaves_out_the_written_format_word() -> None:
+    adapter, _ = make()
+    key = RecordKey(artist="Burial", title="Rival Dealer EP", kind=EntityKind.ALBUM)
+    assert adapter.search_request(key)[1]["find"] == "Burial Rival Dealer"

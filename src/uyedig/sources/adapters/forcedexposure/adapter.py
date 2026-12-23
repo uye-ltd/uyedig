@@ -33,7 +33,7 @@ class ForcedExposureAdapter(SearchPageAdapter):
         The search matches a substring of the title, and the shop writes subtitles with its own
         punctuation, so a trailing parenthetical is left out and the matching gate decides.
         """
-        title = key.title.split(" (", 1)[0].strip() or key.title
+        title = key.search_title.split(" (", 1)[0].strip() or key.search_title
         return "https://www.forcedexposure.com/SearchResult.html", {
             "Type": "title",
             "search": title,

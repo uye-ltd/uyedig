@@ -441,7 +441,7 @@ class MusicBrainzAdapter(HttpAdapter):
             if groups:
                 return EntityKind.ALBUM, groups[0].id
 
-        title, artist = p.phrase(reference.title), p.phrase(reference.artist)
+        title, artist = p.phrase(reference.search_title), p.phrase(reference.artist)
         query = f"releasegroup:{title} AND artist:{artist}"
         found = await self._get(
             models.ReleaseGroupSearch,

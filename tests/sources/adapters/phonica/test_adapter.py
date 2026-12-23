@@ -474,3 +474,13 @@ async def test_form_search_and_product_read_share_one_trawl_session() -> None:
         True,
     )
     assert any(text.publication == "Phonica" for text in partial.texts)
+
+
+@pytest.mark.asyncio
+async def test_search_leaves_out_the_written_format_word() -> None:
+    adapter, seen = make()
+
+    with pytest.raises(NotFoundError):
+        await looked_up(adapter, parse_query("Burial - Burial EP", EntityKind.ALBUM))
+
+    assert urls(seen) == [f"{SEARCH}Burial/0"]

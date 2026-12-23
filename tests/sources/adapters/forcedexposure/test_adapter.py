@@ -193,3 +193,9 @@ async def test_a_flat_403_on_the_browser_moves_on_to_the_next_transport() -> Non
     assert candidate.title == "Hyperdub 5.4 EP"
     assert len(run.browser.requests) == 1
     assert [str(request.url) for request in run.seen] == [HYPERDUB_54]
+
+
+def test_forced_exposure_search_leaves_out_the_written_format_word() -> None:
+    adapter = ForcedExposureAdapter(LookupConfig(), HttpResources())
+    key = RecordKey(artist="Burial", title="Rival Dealer EP", kind=EntityKind.ALBUM)
+    assert adapter.search_request(key)[1]["search"] == "Rival Dealer"

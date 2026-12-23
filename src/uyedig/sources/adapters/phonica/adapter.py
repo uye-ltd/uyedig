@@ -35,13 +35,13 @@ class PhonicaAdapter(SearchPageAdapter):
 
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Search API URL and form for the words of the record's title."""
-        term = p.search_term(key.title)
+        term = p.search_term(key.search_title)
         return p.search_url(term), p.search_form(term)
 
     async def search(self, key: RecordKey) -> str | None:
         """Search by title, then by artist: the site finds a phrase only within one field."""
         requests = [self.search_request(key)]
-        if p.search_term(key.title).casefold() != key.artist.casefold():
+        if p.search_term(key.search_title).casefold() != key.artist.casefold():
             requests.append((p.search_url(key.artist), p.search_form(key.artist)))
         for url, form in requests:
             response = await self.client.request(
