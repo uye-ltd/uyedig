@@ -52,4 +52,6 @@ The `image` job runs after CI and the wheel build. It builds the verified Docker
 
 `.github/workflows/audit.yml` runs weekly (Mondays) and on `workflow_dispatch` with `contents: read`: `poe audit-all` (pip-audit over all dependency groups and extras) and a trivy scan of the repository for CRITICAL and HIGH findings. Trivy runs here rather than in CI because its scan of `uv.lock` may include development dependencies.
 
+`.github/workflows/macos.yml` runs `poe test` on `macos-latest` on pushes to `main`, weekly (Mondays), and on `workflow_dispatch` with `contents: read`. It is separate from CI because hosted macOS runners can stay unavailable for hours, while a release publishes only Linux images and the docs.
+
 Dependabot opens weekly grouped pull requests for uv dependencies, GitHub Actions, and pre-commit hooks (`.github/dependabot.yml`).
