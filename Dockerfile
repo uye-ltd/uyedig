@@ -1,4 +1,4 @@
-FROM python:3.14-slim-trixie AS base
+FROM python:3.15-slim-trixie AS base
 
 FROM base AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
