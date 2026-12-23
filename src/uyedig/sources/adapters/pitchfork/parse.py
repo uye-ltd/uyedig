@@ -1,21 +1,15 @@
 import contextlib
 import json
-from urllib.parse import urlsplit
 
 from uyedig.core import (
     EntityKind,
-    Provenance,
     Rating,
     RecordCandidate,
     RecordKey,
-    Scope,
     Text,
-    TextKind,
-    Verdict,
-    compare,
 )
 from uyedig.sources._html import Document, attribute, parse_html, text_of
-from uyedig.sources._search import SearchHit
+from uyedig.sources._search import ReviewSite, SearchHit, meta_rating, on_domain, read_review
 
 MAX_SCORE = 10
 PUBLICATION = "Pitchfork"
@@ -30,8 +24,7 @@ SELECTOR = ".body__inner-container p, .contents p, article p"
 
 def review_page(url: str) -> bool:
     """Whether the URL is a Pitchfork page this source reads."""
-    host = (urlsplit(url).hostname or "").lower()
-    return host == DOMAIN or host.endswith(f".{DOMAIN}")
+    return on_domain(url, DOMAIN)
 
 
 def search_hits(content: bytes) -> list[SearchHit]:
@@ -73,40 +66,19 @@ def _rating(page: Document) -> Rating | None:
             value = data["transformed"]["review"]["headerProps"]["musicRating"]["score"]
             if isinstance(value, (int, float)) and 0 <= value <= MAX_SCORE:
                 return Rating(value=float(value), scale=MAX_SCORE)
-    score = attribute(page.css_first("[itemprop='ratingValue']"), "content")
-    if score:
-        with contextlib.suppress(ValueError):
-            return Rating(value=float(score), scale=MAX_SCORE)
-    return None
+    return meta_rating(page, MAX_SCORE)
+
+
+SITE = ReviewSite(
+    domain=DOMAIN,
+    publication=PUBLICATION,
+    source="pitchfork",
+    selector=SELECTOR,
+    identity=_identity,
+    rating=_rating,
+)
 
 
 def review(content: bytes, url: str, key: RecordKey) -> tuple[RecordCandidate, Text] | None:
     """Read the reviewed record and the review text of a Pitchfork page."""
-    if not review_page(url):
-        return None
-    page = parse_html(content)
-    artist, title = _identity(page)
-    if not title or not artist:
-        return None
-    found = RecordCandidate(kind=key.kind, artist=artist, title=title, url=url)
-    found_key = RecordKey(artist=artist, title=title, kind=key.kind)
-    if compare(key, found_key).verdict is not Verdict.MATCH:
-        return None
-    body = "\n\n".join(value for node in page.css(SELECTOR) if (value := text_of(node)))
-    if not body:
-        return None
-    author = text_of(
-        page.css_first(
-            "[rel='author'], [itemprop='author'], .byline a, "
-            "[class*='author'], .contributor-bylines a",
-        ),
-    )
-    return found, Text(
-        kind=TextKind.REVIEW,
-        body=body,
-        author=author,
-        publication=PUBLICATION,
-        rating=_rating(page),
-        scope=Scope.RELEASE_GROUP if key.kind is EntityKind.ALBUM else Scope.RECORDING,
-        sources=[Provenance(source="pitchfork", url=url)],
-    )
+    return read_review(SITE, content, url, key)

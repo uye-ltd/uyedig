@@ -30,7 +30,15 @@ from uyedig.core import (
 )
 from uyedig.sources import LookupConfig, SourceSettings, parse_query
 from uyedig.sources._http import HttpResources
-from uyedig.sources._search import SearchHit, SearchPageAdapter, name_key, pick_hit, search_key
+from uyedig.sources._search import (
+    ReviewSite,
+    SearchHit,
+    SearchPageAdapter,
+    name_key,
+    pick_hit,
+    read_review,
+    search_key,
+)
 
 SOURCES = [Provenance(source="musicbrainz")]
 
@@ -357,3 +365,21 @@ def test_pick_hit_tells_an_album_from_the_ep_of_the_same_name() -> None:
     assert pick_hit(RecordKey("Band", "Record", EntityKind.ALBUM), [ep, record]) == record
     assert pick_hit(RecordKey("Band", "Record EP", EntityKind.ALBUM), [record, ep]) == ep
     assert pick_hit(RecordKey("Band", "Record", EntityKind.ALBUM), [ep]) == ep
+
+
+@pytest.mark.parametrize(
+    ("html", "body"), [("<article></article>", None), ("<p>Deep.</p>", "Deep.")]
+)
+def test_read_review_needs_a_text_but_not_an_author(html: str, body: str | None) -> None:
+    site = ReviewSite(
+        domain="shop.example",
+        publication="Shop",
+        source="fakeshop",
+        selector="p",
+        identity=lambda _page: ("Burial", "Untrue"),
+        rating=lambda _page: None,
+    )
+    key = RecordKey(artist="Burial", title="Untrue", kind=EntityKind.ALBUM)
+    found = read_review(site, html.encode(), "https://shop.example/review", key)
+    assert (None if found is None else found[1].body) == body
+    assert found is None or found[1].author is None

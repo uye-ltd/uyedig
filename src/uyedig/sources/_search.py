@@ -1,8 +1,9 @@
+import contextlib
 import logging
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from uyedig.core import (
     VARIOUS_ARTISTS,
@@ -23,6 +24,7 @@ from uyedig.core import (
     Partial,
     Provenance,
     Query,
+    Rating,
     RecordCandidate,
     RecordIdentity,
     RecordKey,
@@ -30,6 +32,7 @@ from uyedig.core import (
     RelationKind,
     Scope,
     Text,
+    TextKind,
     TraceEvent,
     TrackQuery,
     Verdict,
@@ -41,6 +44,7 @@ from uyedig.core import (
     trace,
 )
 from uyedig.sources._adapter import HttpAdapter
+from uyedig.sources._html import Document, attribute, parse_html, text_of
 from uyedig.sources._http import HttpClient, Profile
 from uyedig.sources.services import recognize
 
@@ -247,6 +251,72 @@ class SearchPageAdapter(HttpAdapter):
     @abstractmethod
     def read_page(self, content: bytes, url: str, key: RecordKey | None) -> Partial:
         """Read the facts of the record's page."""
+
+
+def on_domain(url: str, domain: str) -> bool:
+    """Whether the URL's host is the domain or one of its subdomains."""
+    host = (urlsplit(url).hostname or "").lower()
+    return host == domain or host.endswith(f".{domain}")
+
+
+def meta_rating(page: Document, scale: int) -> Rating | None:
+    """Read the score a review page states in its `ratingValue` metadata."""
+    score = attribute(page.css_first("[itemprop='ratingValue']"), "content")
+    if score:
+        with contextlib.suppress(ValueError):
+            return Rating(value=float(score), scale=scale)
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewSite:
+    """What tells one publication's review pages from another's."""
+
+    domain: str
+    publication: str
+    source: str
+    # The paragraphs of a review.
+    selector: str
+    # The reviewed artist and title, and the score.
+    identity: Callable[[Document], tuple[str | None, str | None]]
+    rating: Callable[[Document], Rating | None]
+
+
+def read_review(
+    site: ReviewSite,
+    content: bytes,
+    url: str,
+    key: RecordKey,
+) -> tuple[RecordCandidate, Text] | None:
+    """Read the review on a page; None unless it reviews the record and has a text."""
+    if not on_domain(url, site.domain):
+        return None
+    page = parse_html(content)
+    artist, title = site.identity(page)
+    if not title or not artist:
+        return None
+    found = RecordCandidate(kind=key.kind, artist=artist, title=title, url=url)
+    found_key = RecordKey(artist=artist, title=title, kind=key.kind)
+    if compare(key, found_key).verdict is not Verdict.MATCH:
+        return None
+    body = "\n\n".join(value for node in page.css(site.selector) if (value := text_of(node)))
+    if not body:
+        return None
+    author = text_of(
+        page.css_first(
+            "[rel='author'], [itemprop='author'], .byline a, "
+            "[class*='author'], .contributor-bylines a",
+        ),
+    )
+    return found, Text(
+        kind=TextKind.REVIEW,
+        body=body,
+        author=author,
+        publication=site.publication,
+        rating=site.rating(page),
+        scope=Scope.RELEASE_GROUP if key.kind is EntityKind.ALBUM else Scope.RECORDING,
+        sources=[Provenance(source=site.source, url=url)],
+    )
 
 
 class ReviewAdapter(HttpAdapter):
