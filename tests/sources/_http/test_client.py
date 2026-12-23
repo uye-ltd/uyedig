@@ -1508,6 +1508,33 @@ async def test_transport_failures_are_traced_as_errors(traced: Traced) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_request_is_traced(traced: Traced) -> None:
+    fetching = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        fetching.set()
+        await asyncio.Event().wait()
+        return httpx.Response(200)
+
+    client = HttpClient(
+        ClientSpec("lastfm", Profile.API, secret_params=frozenset({"key"})),
+        LookupConfig().client_settings("lastfm"),
+        HttpResources(transport=httpx.MockTransport(handle)),
+    )
+    async with client:
+        active = asyncio.create_task(client.get(URL, params={"q": "a", "key": "secret"}))
+        await fetching.wait()
+        active.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await active
+
+    [request] = traced("http.request")
+    assert request["url"] == f"{URL}?q=a"
+    assert "status" not in request
+    assert request["error"] == {"type": "CancelledError", "message": "cancelled"}
+
+
+@pytest.mark.asyncio
 async def test_impersonate_adds_only_the_adapter_headers() -> None:
     setup = Setup(Server([httpx.Response(403, content=CHALLENGE)]))
     impersonate = FakeFetcher("impersonate", [page()])

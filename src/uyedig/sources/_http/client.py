@@ -494,7 +494,12 @@ class HttpClient:
         try:
             response = await self._request(request, exchange, authorize, page_check)
         except SourceError as error:
-            self._trace(request, exchange, started, exchange.rejected_response, error)
+            details = _error_details(error)
+            self._trace(request, exchange, started, exchange.rejected_response, details)
+            raise
+        except asyncio.CancelledError as error:
+            details = {"type": type(error).__name__, "message": "cancelled"}
+            self._trace(request, exchange, started, None, details)
             raise
         self._trace(request, exchange, started, response, None)
         return self._check(response)
@@ -505,7 +510,7 @@ class HttpClient:
         exchange: Exchange,
         started: float,
         response: Response | None,
-        error: SourceError | None,
+        error: dict[str, object] | None,
     ) -> None:
         fields: dict[str, object] = {
             "method": request.method,
@@ -554,7 +559,7 @@ class HttpClient:
                 ],
             }
         if error is not None:
-            fields["error"] = _error_details(error)
+            fields["error"] = error
         trace(logger, TraceEvent.HTTP_REQUEST, **fields)
 
     async def _cache_hit(
