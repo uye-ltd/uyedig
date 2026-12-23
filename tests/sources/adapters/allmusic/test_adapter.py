@@ -11,6 +11,7 @@ from uyedig import (
 )
 from uyedig.core import (
     AlbumQuery,
+    EntityKind,
     LookupContext,
     RecordCandidate,
     SourceError,
@@ -171,3 +172,17 @@ async def test_incomplete_allmusic_record_is_not_reused_or_cached(tmp_path: Path
         cache.close()
 
     assert calls == ["https://www.allmusic.com/search/albums/OK%20Computer", url, url, url]
+
+
+def test_allmusic_song_url_names_a_track() -> None:
+    html = b"""
+    <h1 class="song-title">Airbag</h1><div class="song-artist">Radiohead</div>
+    <div class="styles"><a>Alternative Rock</a></div>
+    """
+    adapter = object.__new__(AllMusicAdapter)
+
+    result = adapter.read_page(html, "https://www.allmusic.com/song/airbag-mt0000000001", None)
+
+    assert isinstance(result.candidate, RecordCandidate)
+    assert result.candidate.kind is EntityKind.TRACK
+    assert [tag.scope for tag in result.tags] == [Scope.RECORDING]

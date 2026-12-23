@@ -486,3 +486,19 @@ def test_deezer_page_is_a_plain_get() -> None:
 def test_trawl_policy_rejects_an_unusable_grant(policy: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         SourceSettings.model_validate({"trawl": policy})
+
+
+@pytest.mark.parametrize(
+    "headers",
+    ["Content-Type, origin, content-type", [" Content-Type ", "Origin", "content-type"]],
+)
+def test_trawl_headers_are_normalized(headers: object) -> None:
+    policy = TrawlPolicy.model_validate({"headers": headers})
+
+    assert policy.headers == ("content-type", "origin")
+
+
+@pytest.mark.parametrize("headers", ["Cookie", ["content-type", "cookie"], [1], [["origin"]]])
+def test_trawl_headers_outside_the_allowlist_are_rejected(headers: object) -> None:
+    with pytest.raises(ValidationError, match="Input should be"):
+        TrawlPolicy.model_validate({"headers": headers})

@@ -106,12 +106,12 @@ def _artwork(page: LexborHTMLParser, provenance: Provenance) -> list[Artwork]:
     ]
 
 
-def page_partial(content: bytes, url: str, key: RecordKey | None) -> Partial:
+def page_partial(content: bytes, url: str) -> Partial:
     """Read the record's AllMusic page."""
     page = parse_html(content)
     artist, title = _record_identity(page, url)
-    scope = Scope.RELEASE_GROUP if key is None or key.kind is EntityKind.ALBUM else Scope.RECORDING
-    kind = EntityKind.TRACK if scope is Scope.RECORDING else EntityKind.ALBUM
+    kind = EntityKind.TRACK if "/song/" in urlsplit(url).path else EntityKind.ALBUM
+    scope = Scope.RECORDING if kind is EntityKind.TRACK else Scope.RELEASE_GROUP
     provenance = Provenance(source=SOURCE, url=url)
     review = page.css_first("#review") or page.css_first(
         ".album-review, .song-review, .review",

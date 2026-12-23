@@ -390,7 +390,7 @@ to the Uyedig container. The same Compose project uses the existing
 docker compose run --rm \
   -e UYEDIG_HTTP__BROWSER_BACKEND=flaresolverr \
   -e UYEDIG_HTTP__FLARESOLVERR_URL=http://trawl:8191/v1 \
-  uyedig "Burial - Archangel"
+  uyedig --track "Burial - Archangel"
 ```
 
 To roll back to FlareSolverr, run these commands from the checkout. Use the

@@ -90,26 +90,20 @@ type TrawlHeader = Literal[
     "x-requested-with",
 ]
 
-_TRAWL_HEADERS = frozenset(
-    {"accept-language", "content-type", "origin", "referer", "x-requested-with"}
-)
+
+def _normalize_headers(value: object) -> object:
+    """Lowercase header names and drop repeats, ahead of the allowlist check."""
+    names = _split_names(value)
+    if not isinstance(names, list | tuple):
+        return names
+    lowered = [name.strip().lower() if isinstance(name, str) else name for name in names]
+
+    # Compared by equality: an item Pydantic is about to reject may be unhashable.
+    return tuple(name for index, name in enumerate(lowered) if name not in lowered[:index])
 
 
-def _check_trawl_headers(value: tuple[str, ...]) -> tuple[str, ...]:
-    """Keep a header allowlist lowercase and free of duplicates."""
-    headers = tuple(dict.fromkeys(header.strip().lower() for header in value))
-    if any(header not in _TRAWL_HEADERS for header in headers):
-        allowed = ", ".join(sorted(_TRAWL_HEADERS))
-        raise ValueError(f"expected headers from {allowed}")
-    return headers
-
-
-# Header names a source may forward through TRAWL, given as a sequence.
-type TrawlHeaders = Annotated[
-    tuple[TrawlHeader, ...],
-    BeforeValidator(_split_names),
-    AfterValidator(_check_trawl_headers),
-]
+# Header names a source may forward through TRAWL, given as a sequence or comma-separated.
+type TrawlHeaders = Annotated[tuple[TrawlHeader, ...], BeforeValidator(_normalize_headers)]
 
 # Host of a TRAWL route; a leading '.' or '*.' adds its subdomains.
 _TRAWL_HOST = re.compile(r"^(\*\.)?\.?[a-z0-9.\-:\[\]]+$")

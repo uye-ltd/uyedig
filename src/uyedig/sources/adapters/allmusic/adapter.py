@@ -41,6 +41,6 @@ class AllMusicAdapter(SearchPageAdapter):
         """Read matching records in search results."""
         return parse.search_hits(content, url)
 
-    def read_page(self, content: bytes, url: str, key: RecordKey | None) -> Partial:
+    def read_page(self, content: bytes, url: str, key: RecordKey | None) -> Partial:  # noqa: ARG002 -- the URL names the kind
         """Read the record's AllMusic page."""
-        return parse.page_partial(content, url, key)
+        return parse.page_partial(content, url)
