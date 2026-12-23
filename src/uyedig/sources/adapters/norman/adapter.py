@@ -28,8 +28,8 @@ class NormanAdapter(HttpAdapter):
 
     @property
     def lookups(self) -> Lookups:
-        """Products named by a URL, whatever their kind."""
-        return Lookups(track=self.find, album=self.find, unresolved=self.find)
+        """Albums only: products named by a URL."""
+        return Lookups(album=self.find, unresolved=self.find)
 
     async def find(self, query: Query, context: LookupContext) -> Partial:
         """Read a named Norman Records product without searching the site."""

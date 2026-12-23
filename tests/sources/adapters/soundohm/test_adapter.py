@@ -10,7 +10,6 @@ from uyedig.core import (
     Link,
     LinkTarget,
     LookupContext,
-    NotFoundError,
     Partial,
     Query,
     RecordCandidate,
@@ -21,7 +20,7 @@ from uyedig.core import (
     TextKind,
     merge,
 )
-from uyedig.sources import LookupConfig, parse_query
+from uyedig.sources import LookupConfig, lookup, parse_query
 from uyedig.sources._http import HttpResources
 from uyedig.sources.adapters.soundohm import SoundohmAdapter
 
@@ -121,13 +120,20 @@ async def test_release_by_search_with_full_shop_text() -> None:
 
 
 @pytest.mark.asyncio
-async def test_tracks_are_not_listed() -> None:
-    adapter, seen = make()
+async def test_a_track_lookup_makes_no_request() -> None:
+    seen: list[httpx.Request] = []
 
-    with pytest.raises(NotFoundError, match="no matching soundohm"):
-        await looked_up(adapter, parse_query("Burial - Untrue", EntityKind.TRACK))
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(404)
 
-    assert urls(seen) == [SEARCH]
+    await lookup(
+        parse_query("Burial - Untrue", EntityKind.TRACK),
+        include=["soundohm"],
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert seen == []
 
 
 @pytest.mark.asyncio

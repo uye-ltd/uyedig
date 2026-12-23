@@ -1,6 +1,6 @@
 # Sources
 
-`uyedig sources` lists every source with its group, whether it is in the default set, its pass, the record kinds it looks up, what it contributes, and whether it can run. Genius, SecondHandSongs, NTS, WFMU, 1001Tracklists, and WhoSampled look up tracks only and do not run for an album. Each source has the settings `enabled`, `rate` (requests per second), `timeout` (seconds per lookup), `ttl` (cache lifetime), `user_agent`, and `proxy`, and, for sources that read HTML pages, `html_transports`, `browser_headless`, and `browser_hidden`, set as `UYEDIG_SOURCES__<SOURCE>__<SETTING>` or in a `[<source>]` TOML table; see [Configuration](configuration.md).
+`uyedig sources` lists every source with its group, whether it is in the default set, its pass, the record kinds it looks up, what it contributes, and whether it can run. Genius, SecondHandSongs, NTS, WFMU, 1001Tracklists, and WhoSampled look up tracks only and do not run for an album. Soundohm, Boomkat, Forced Exposure, and Norman Records look up albums only and do not run for a track. Each source has the settings `enabled`, `rate` (requests per second), `timeout` (seconds per lookup), `ttl` (cache lifetime), `user_agent`, and `proxy`, and, for sources that read HTML pages, `html_transports`, `browser_headless`, and `browser_hidden`, set as `UYEDIG_SOURCES__<SOURCE>__<SETTING>` or in a `[<source>]` TOML table; see [Configuration](configuration.md).
 
 MusicBrainz, Discogs, Bandcamp, and Wikipedia/Wikidata look up both artists and labels. Last.fm also looks up artists and supplies biographies, similar artists, and listener and scrobble counts.
 
@@ -202,7 +202,7 @@ The README lists deferred sources and those uyedig will not use.
 
 - **Group:** `shops`; in the default set.
 - **Access:** scraped search and product pages; plain HTML with JSON-LD, no challenge.
-- **Finds the record by:** a Soundohm product URL in the query or from an earlier source, else a product search through the matching gate. Product pages list no tracks, so a track query is `not_found`.
+- **Finds the record by:** a Soundohm product URL in the query or from an earlier source, else a product search through the matching gate. Product pages list no tracks, so it does not run for a track query.
 - **Contributes:** the full product description as a `shop` text (it often reprints the label's press release, which the merge joins with other copies), the genre, label and catalog number, the year, and the product link. Related products are not used: they are not bought-together lists.
 
 ## Juno

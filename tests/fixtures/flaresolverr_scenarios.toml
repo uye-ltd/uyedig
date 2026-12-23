@@ -1060,18 +1060,6 @@ request = [
   { method = "GET", url_prefix = "https://www.soundohm.com/product/untrue", role = "html", used_by_fact = true },
 ]
 
-[[skip]]
-source = "soundohm"
-kind = "track"
-form = "search"
-reason = "Soundohm product searches and pages expose album records. The parser does not identify individual tracks."
-
-[[skip]]
-source = "soundohm"
-kind = "track"
-form = "url"
-reason = "Soundohm product searches and pages expose album records. The parser does not identify individual tracks."
-
 [[case]]
 id = "juno-album-search"
 source = "juno"
@@ -1142,18 +1130,6 @@ fact = { path = "texts.*.kind", value = "label", url_prefix = "https://www.force
 request = [
   { method = "GET", url_prefix = "https://www.forcedexposure.com/Catalog/andy-stott-late-loop-lp/LOVE.154LP.html", role = "html", used_by_fact = true },
 ]
-
-[[skip]]
-source = "forcedexposure"
-kind = "track"
-form = "search"
-reason = "Forced Exposure searches and parses catalogue products as releases, with no track candidate."
-
-[[skip]]
-source = "forcedexposure"
-kind = "track"
-form = "url"
-reason = "Forced Exposure searches and parses catalogue products as releases, with no track candidate."
 
 # The saved search leads to an older Untrue product URL. Whether it redirects to the current edition is unverified.
 [[case]]
@@ -1268,18 +1244,6 @@ request = [
   { method = "GET", url_prefix = "https://boomkat.com/artists/burial/releases/rpwizvhj/untrue-c8630b", role = "html", used_by_fact = true },
 ]
 
-[[skip]]
-source = "boomkat"
-kind = "track"
-form = "search"
-reason = "Boomkat search results and product parsers identify releases without emitting a track candidate."
-
-[[skip]]
-source = "boomkat"
-kind = "track"
-form = "url"
-reason = "Boomkat search results and product parsers identify releases without emitting a track candidate."
-
 [[case]]
 id = "norman-album-url"
 source = "norman"
@@ -1297,18 +1261,6 @@ source = "norman"
 kind = "album"
 form = "search"
 reason = "The adapter requires a product URL supplied in the query or by an earlier source."
-
-[[skip]]
-source = "norman"
-kind = "track"
-form = "search"
-reason = "The adapter requires a known product URL and its parser emits the release, without a track candidate."
-
-[[skip]]
-source = "norman"
-kind = "track"
-form = "url"
-reason = "The adapter requires a known product URL and its parser emits the release, without a track candidate."
 
 # The song URL also appears in the recorded MusicBrainz recording relations.
 [[case]]

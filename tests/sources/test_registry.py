@@ -36,6 +36,8 @@ def test_adapters_read_their_own_section() -> None:
 
 TRACKS_ONLY = {"genius", "nts", "secondhandsongs", "tracklists", "wfmu", "whosampled"}
 
+ALBUMS_ONLY = {"boomkat", "forcedexposure", "norman", "soundohm"}
+
 # Sources that also look up artists or labels.
 NAMES = {
     "bandcamp": frozenset(EntityKind),
@@ -56,11 +58,12 @@ def test_adapters_declare_the_record_kinds_they_look_up() -> None:
     unresolved = {adapter.name for adapter in adapters if adapter.lookups.unresolved is not None}
 
     assert {name for name, found in kinds.items() if found == {EntityKind.TRACK}} == TRACKS_ONLY
+    assert {name for name, found in kinds.items() if found == {EntityKind.ALBUM}} == ALBUMS_ONLY
     records = {EntityKind.TRACK, EntityKind.ALBUM}
     assert all(
         found == NAMES.get(name, records)
         for name, found in kinds.items()
-        if name not in TRACKS_ONLY
+        if name not in TRACKS_ONLY | ALBUMS_ONLY
     )
     readers = {adapter.name for adapter in adapters if adapter.service is not None}
     assert unresolved == (readers - {"genius", "lastfm"}) | UNRESOLVED_WITHOUT_SERVICE

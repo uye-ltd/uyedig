@@ -563,7 +563,7 @@ async def test_lookup_does_not_request_a_source_without_permitted_transports() -
         return httpx.Response(200, json={})
 
     dossier = await lookup(
-        PARANOID_ANDROID,
+        parse_query("Radiohead - OK Computer", EntityKind.ALBUM),
         config,
         include=["norman"],
         transport=httpx.MockTransport(answer),

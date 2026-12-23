@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 
-from uyedig.core import Capability, Partial, Pass, RecordKey, SourceGroup
+from uyedig.core import Capability, Lookups, Partial, Pass, RecordKey, SourceGroup
 from uyedig.sources._search import SearchHit, SearchPageAdapter
 from uyedig.sources.adapters.forcedexposure import parse
 
@@ -11,7 +11,6 @@ class ForcedExposureAdapter(SearchPageAdapter):
     name = "forcedexposure"
     group = SourceGroup.SHOPS
     pass_ = Pass.ENRICH
-    track_on_release_page = True
     capabilities = frozenset(
         {
             Capability.IDENTITY,
@@ -26,6 +25,11 @@ class ForcedExposureAdapter(SearchPageAdapter):
     # The stock Apache 403 its load balancer (`Server: awselb/2.0`) serves with no challenge
     # marker on it; the cause of the refusal is unidentified, so the name states the status.
     refusal_markers = (("<title>403 forbidden</title>", "HTTP 403"),)
+
+    @property
+    def lookups(self) -> Lookups:
+        """Albums only: the shop's releases answer no track query."""
+        return Lookups(album=self.find, unresolved=self.find)
 
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Search Forced Exposure release titles.

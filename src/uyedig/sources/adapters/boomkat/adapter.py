@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 
-from uyedig.core import Capability, Partial, Pass, RecordKey, SourceGroup
+from uyedig.core import Capability, Lookups, Partial, Pass, RecordKey, SourceGroup
 from uyedig.sources._search import SearchHit, SearchPageAdapter
 from uyedig.sources.adapters.boomkat import parse
 
@@ -11,11 +11,15 @@ class BoomkatAdapter(SearchPageAdapter):
     name = "boomkat"
     group = SourceGroup.SHOPS
     pass_ = Pass.ENRICH
-    track_on_release_page = True
     capabilities = frozenset(
         {Capability.IDENTITY, Capability.TEXTS, Capability.TAGS, Capability.LINKS},
     )
     service = "boomkat"
+
+    @property
+    def lookups(self) -> Lookups:
+        """Albums only: the shop's releases answer no track query."""
+        return Lookups(album=self.find, unresolved=self.find)
 
     def search_request(self, key: RecordKey) -> tuple[str, Mapping[str, str]]:
         """Search Boomkat by artist and title."""
