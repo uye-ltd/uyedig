@@ -6,7 +6,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from uyedig import TraceEvent
-from uyedig.cli.render import OutputFormat, new_table
+from uyedig.cli.render import OutputFormat, new_console, new_table
 from uyedig.logs import RunRecord
 
 
@@ -38,7 +38,7 @@ def print_runs(
     console: Console | None = None,
 ) -> None:
     """Print journaled runs with their outcome and the sources that did not answer 'ok'."""
-    console = console or Console()
+    console = console or new_console()
     if output is OutputFormat.JSON:
         payload = [record.model_dump(mode="json") for record in records]
         console.out(json.dumps(payload, indent=2, ensure_ascii=False), highlight=False)
@@ -50,7 +50,9 @@ def print_runs(
     columns = ("run", "started (UTC)", "command", "query", "outcome", "problems", "seconds")
     if output is OutputFormat.MARKDOWN:
         lines = [f"| {' | '.join(columns)} |", f"|{' --- |' * len(columns)}"]
-        lines += [f"| {' | '.join(_run_row(record))} |" for record in records]
+        for record in records:
+            cells = [cell.replace("|", "\\|") for cell in _run_row(record)]
+            lines.append(f"| {' | '.join(cells)} |")
         console.out("\n".join(lines), highlight=False)
         return
 
@@ -316,7 +318,7 @@ def print_run(
     full: bool = False,
 ) -> None:
     """Print one run's events as a timeline; JSON prints them as recorded."""
-    console = console or Console()
+    console = console or new_console()
     if output is OutputFormat.JSON:
         console.out(json.dumps(list(events), indent=2, ensure_ascii=False), highlight=False)
         return

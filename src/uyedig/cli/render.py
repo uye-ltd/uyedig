@@ -61,6 +61,11 @@ def _sources(provenances: Iterable[Provenance]) -> Text:
     return text
 
 
+def new_console() -> Console:
+    """Build a console that prints facts literally: they are data, not markup or emoji codes."""
+    return Console(markup=False, emoji=False)
+
+
 def new_table(*columns: str) -> Table:
     """Build the borderless table that the renderers share."""
     table = Table(show_edge=False, box=None, pad_edge=False, expand=False)
@@ -294,7 +299,7 @@ def pretty_dossier(dossier: Dossier) -> Group:
 
 def print_dossier(dossier: Dossier, output: OutputFormat, console: Console | None = None) -> None:
     """Print a dossier as rich text, JSON, or Markdown."""
-    console = console or Console()
+    console = console or new_console()
     if output is OutputFormat.JSON:
         console.out(dossier.model_dump_json(indent=2), highlight=False)
     elif output is OutputFormat.MARKDOWN:
@@ -335,7 +340,7 @@ def print_sources(
     console: Console | None = None,
 ) -> None:
     """Print sources with their access methods, record kinds, capabilities, and status."""
-    console = console or Console()
+    console = console or new_console()
     if output is OutputFormat.JSON:
         payload = [info.model_dump(mode="json") for info in infos]
         console.out(json.dumps(payload, indent=2), highlight=False)

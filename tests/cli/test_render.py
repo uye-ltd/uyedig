@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -17,6 +18,7 @@ from uyedig import (
     LabelQuery,
     Pass,
     Provenance,
+    RecordIdentity,
     Requirement,
     SourceAccess,
     Sourced,
@@ -234,6 +236,29 @@ def test_sources(output: OutputFormat) -> None:
         assert "core" in text
         assert "yes" in text
         assert "API (httpx); HTML (httpx → patchright [headed] → nodriver [headed])" in text
+
+
+def test_pretty_dossier_prints_markup_and_emoji_codes_literally(
+    dossier: Dossier,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+    identity = dossier.identity
+    assert isinstance(identity, RecordIdentity)
+    assert identity.title is not None
+    title = identity.title.model_copy(update={"value": "Song [live at wembley]"})
+    identity = identity.model_copy(update={"title": title})
+    credit = dossier.credits[0].model_copy(update={"name": "DJ :fire:"})
+    error = AdapterError(source="kexp", kind=ErrorKind.NOT_FOUND, reason="bad [/scrape] tag")
+    update = {"identity": identity, "credits": [credit], "errors": [error]}
+
+    print_dossier(dossier.model_copy(update=update), OutputFormat.PRETTY)
+
+    text = capsys.readouterr().out
+    assert re.search(r"title +Song \[live at wembley\]", text)
+    assert "DJ :fire:" in text
+    assert "bad [/scrape] tag" in text
 
 
 def test_env_variable() -> None:

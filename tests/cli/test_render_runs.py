@@ -177,6 +177,23 @@ def test_runs(output: OutputFormat) -> None:
         assert "sources" in text
 
 
+def test_pretty_runs_print_query_markup_literally(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+
+    print_runs([run_record(query="Song [live]")], OutputFormat.PRETTY, Path("j"))
+
+    assert "Song [live]" in capsys.readouterr().out
+
+
+def test_markdown_runs_escape_pipes(capsys: pytest.CaptureFixture[str]) -> None:
+    print_runs([run_record(query="A | B")], OutputFormat.MARKDOWN, Path("j"))
+
+    assert "| lookup | A \\| B | crash |" in capsys.readouterr().out
+
+
 def test_no_runs() -> None:
     console = Console(record=True)
 
