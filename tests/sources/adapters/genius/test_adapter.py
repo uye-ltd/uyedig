@@ -247,3 +247,37 @@ async def test_song_html_reaches_trawl_without_the_api_token() -> None:
     assert next(text.body for text in partial.texts if text.kind is TextKind.LYRICS) == (
         "First line\nSecond line"
     )
+
+
+@pytest.mark.asyncio
+async def test_annotations_continue_to_the_next_page() -> None:
+    pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/referents":
+            return response(request)
+        page = request.url.params["page"]
+        pages.append(page)
+        annotation = {
+            "body": {"plain": f"Note {page}."},
+            "url": f"https://genius.com/annotations/{page}",
+        }
+        following = 2 if page == "1" else None
+        referents = {"referents": [{"annotations": [annotation]}], "next_page": following}
+        return httpx.Response(200, json={"response": referents})
+
+    config = LookupConfig(
+        sources=PerSourceSettings(genius=GeniusSettings(token=SecretStr("test-token"))),
+    )
+    adapter = GeniusAdapter(config, HttpResources(transport=httpx.MockTransport(handler)))
+    query = parse_query("Example Artist - Example Song", kind=EntityKind.TRACK)
+    try:
+        partial = await adapter.lookup(query, LookupContext(query=query))
+    finally:
+        await adapter.aclose()
+
+    assert pages == ["1", "2"]
+    assert [text.body for text in partial.texts if text.kind is TextKind.USER] == [
+        "Note 1.",
+        "Note 2.",
+    ]

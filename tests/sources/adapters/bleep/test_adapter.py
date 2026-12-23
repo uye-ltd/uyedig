@@ -3,9 +3,21 @@ from pathlib import Path
 import httpx
 import pytest
 
-from uyedig import AlbumQuery, LookupConfig, lookup
-from uyedig.core import EntityKind, RecordCandidate, RecordKey, SourceError, TextKind
+from uyedig import AlbumQuery, LookupConfig, TrackQuery, lookup
+from uyedig.core import (
+    EntityKind,
+    Link,
+    LinkTarget,
+    LookupContext,
+    RecordCandidate,
+    RecordKey,
+    RelationKind,
+    SourceError,
+    TextKind,
+)
+from uyedig.sources._http import HttpResources
 from uyedig.sources._search import pick_hit
+from uyedig.sources.adapters.bleep import BleepAdapter
 from uyedig.sources.adapters.bleep.parse import page_partial as bleep_page
 from uyedig.sources.adapters.bleep.parse import search_hits as bleep_hits
 
@@ -74,3 +86,33 @@ async def test_bleep_searches_titles_and_reads_the_matching_release() -> None:
     assert dossier.errors == []
     assert [text.kind for text in dossier.texts] == [TextKind.SHOP]
     assert {tag.name for tag in dossier.tags} == {"Bass", "Dubstep"}
+
+
+@pytest.mark.asyncio
+async def test_bleep_relates_a_listed_track_to_its_release() -> None:
+    url = "https://bleep.com/release/288787-burial-untrue"
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, content=(FIXTURES / "bleep/pages/untrue.html").read_bytes())
+
+    config = LookupConfig.model_validate(
+        {
+            "http": {"retries": 0, "escalation": []},
+            "sources": {"bleep": {"html_transports": ["httpx"], "rate": 1000}},
+        }
+    )
+    adapter = BleepAdapter(config, HttpResources(transport=httpx.MockTransport(respond)))
+    query = TrackQuery(artist="Burial", title="Archangel")
+    link = Link(service="bleep", url=url, target=LinkTarget.ALBUM, sources=[])
+    try:
+        partial = await adapter.lookup(query, LookupContext(query=query, links=[link]))
+    finally:
+        await adapter.aclose()
+
+    assert seen == [url]
+    assert isinstance(partial.candidate, RecordCandidate)
+    assert (partial.candidate.kind, partial.candidate.title) == (EntityKind.TRACK, "Archangel")
+    [relation] = partial.relations
+    assert (relation.kind, relation.target.name) == (RelationKind.APPEARS_ON, "Untrue")
