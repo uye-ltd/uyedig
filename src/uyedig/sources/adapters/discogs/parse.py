@@ -112,6 +112,12 @@ def _track_entries(
             yield track, credited
 
 
+def _all_entries(tracks: Sequence[models.Track]) -> Iterator[models.Track]:
+    for track in tracks:
+        yield track
+        yield from _all_entries(track.sub_tracks)
+
+
 def release_tracklist(release: models.Release, limit: int) -> CatalogExpansion[ReleaseTrack]:
     """Read playable track entries, including the parts of index tracks."""
     url = page("release", release.id)
@@ -209,7 +215,7 @@ def roles(role: str) -> list[tuple[str, str | None]]:
 
 
 def _positions(tracklist: Sequence[models.Track]) -> list[str]:
-    return [track.position for track in tracklist if track.type_ == "track" and track.position]
+    return [track.position for track, _ in _track_entries(tracklist, []) if track.position]
 
 
 def covers(tracks: str, position: str, positions: Sequence[str]) -> bool:
@@ -256,19 +262,26 @@ def release_credits(release: models.Release, track: models.Track | None = None) 
         for artist in release.extraartists:
             note = f"tracks {artist.tracks}" if artist.tracks else None
             result += _credits_of([artist], Scope.RELEASE, sources, note)
-        for entry in release.tracklist:
+        for entry in _all_entries(release.tracklist):
             note = f"track {entry.position}" if entry.position else entry.title
             result += _credits_of(entry.extraartists, Scope.RECORDING, sources, note)
         return result
 
     positions = _positions(release.tracklist)
+    of_index = [
+        artist
+        for entry in release.tracklist
+        for part, _ in _track_entries(entry.sub_tracks, [])
+        if (part.position, part.title) == (track.position, track.title)
+        for artist in entry.extraartists
+    ]
     release_wide = [a for a in release.extraartists if not a.tracks]
     for_track = [
         a for a in release.extraartists if a.tracks and covers(a.tracks, track.position, positions)
     ]
     return [
         *_credits_of(release_wide, Scope.RELEASE, sources, None),
-        *_credits_of([*for_track, *track.extraartists], Scope.RECORDING, sources, None),
+        *_credits_of([*for_track, *of_index, *track.extraartists], Scope.RECORDING, sources, None),
     ]
 
 
@@ -337,9 +350,12 @@ def label_relations(release: models.Release) -> list[Relation]:
 
 
 def barcodes(release: models.Release) -> list[str]:
-    """Barcodes printed on the release, as digits, without repeats."""
-    found = (normalize_barcode(i.value) for i in release.identifiers if i.type == "Barcode")
-    return list(dict.fromkeys(code for code in found if code.isdigit()))
+    """Barcodes printed on the release, as digits, without repeats of the same UPC or EAN."""
+    found: dict[str, str] = {}
+    for identifier in release.identifiers:
+        if identifier.type == "Barcode" and (code := normalize_barcode(identifier.value)):
+            found.setdefault(code, _digits(identifier.value))
+    return list(found.values())
 
 
 def _date(release: models.Release) -> str | None:
@@ -376,15 +392,15 @@ def album_candidate(release: models.Release, master: models.Master | None) -> Re
 
 
 def find_track(release: models.Release, reference: RecordKey) -> models.Track | None:
-    """Return the tracklist entry of the queried track."""
-    album_artist = credit_name(release.artists)
-    for track in release.tracklist:
-        if track.type_ != "track":
-            continue
-        artist = credit_name(track.artists) if track.artists else album_artist
+    """Return the tracklist entry of the queried track, with the artists of its index track."""
+    for track, artists in _track_entries(release.tracklist, release.artists):
+        artist = credit_name(artists)
         candidate = RecordKey(artist=artist, title=track.title, kind=EntityKind.TRACK)
-        if compare(reference, candidate).verdict is not Verdict.NO_MATCH:
-            return track
+        if compare(reference, candidate).verdict is Verdict.NO_MATCH:
+            continue
+        if not track.artists and artists != release.artists:
+            return track.model_copy(update={"artists": list(artists)})
+        return track
     return None
 
 

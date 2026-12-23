@@ -435,3 +435,93 @@ def test_album_search_prefers_the_same_format_word_after_the_evidence() -> None:
 
     assert p.pick_result(key, [ep, record]) == record
     assert p.pick_result(key, [ep]) == ep
+
+
+def indexed_release() -> models.Release:
+    return models.Release.model_validate(
+        {
+            "id": 1,
+            "title": "R",
+            "artists": [{"name": "Band"}],
+            "extraartists": [{"name": "Mixer", "role": "Mixed By", "tracks": "A1a to A2"}],
+            "tracklist": [
+                {
+                    "position": "",
+                    "type_": "index",
+                    "title": "Suite",
+                    "artists": [{"name": "Guest"}],
+                    "extraartists": [{"name": "Writer", "role": "Written-By"}],
+                    "sub_tracks": [
+                        {"position": "A1a", "title": "Dawn"},
+                        {
+                            "position": "A1b",
+                            "title": "Dusk",
+                            "extraartists": [{"name": "Player", "role": "Cello"}],
+                        },
+                    ],
+                },
+                {"position": "A2", "title": "Coda"},
+            ],
+        },
+    )
+
+
+def test_part_of_an_index_track_is_found_with_its_inherited_artist() -> None:
+    release = indexed_release()
+
+    track = p.find_track(release, RecordKey("Guest", "Dusk", EntityKind.TRACK))
+
+    assert track is not None
+    assert (track.position, track.title) == ("A1b", "Dusk")
+    assert p.track_candidate(release, None, track).artist == "Guest"
+    assert p.lists_version(release, RecordKey("Guest", "Dusk", EntityKind.TRACK))
+
+
+def test_album_credits_include_those_of_parts() -> None:
+    people = p.release_credits(indexed_release())
+
+    assert [(c.name, c.detail) for c in people] == [
+        ("Mixer", "tracks A1a to A2"),
+        ("Writer", "Suite"),
+        ("Player", "track A1b"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("artist", "title", "expected"),
+    [
+        ("Band", "Coda", ["Mixer"]),
+        ("Guest", "Dusk", ["Mixer", "Writer", "Player"]),
+    ],
+)
+def test_track_ranges_and_index_credits_reach_tracks_and_parts(
+    artist: str,
+    title: str,
+    expected: list[str],
+) -> None:
+    release = indexed_release()
+    track = p.find_track(release, RecordKey(artist, title, EntityKind.TRACK))
+
+    assert track is not None
+    assert [c.name for c in p.release_credits(release, track)] == expected
+
+
+def test_barcodes_are_kept_as_printed_without_repeats() -> None:
+    values = [
+        "0 42283 15822 1",
+        "0042283158221",
+        "042283158221",
+        "",
+        "000",
+        "none",
+        "123 (sticker)",
+    ]
+    release = models.Release.model_validate(
+        {
+            "id": 1,
+            "title": "R",
+            "identifiers": [{"type": "Barcode", "value": value} for value in values],
+        },
+    )
+
+    assert p.barcodes(release) == ["042283158221", "123"]
