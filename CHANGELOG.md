@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.11.2 (2026-12-23)
+
+### Fix
+
+- **sources**: correct AllMusic song scope and TRAWL header names
+- **sources**: skip track lookups in shops that list only albums
+- **sources**: search albums without a trailing format word
+- **http**: journal requests cancelled by a source timeout
+- **sources**: read Discogs index tracks and keep leading zeros of barcodes
+- **cli**: print bracketed text literally in terminal output
+- **sources**: bound Nodriver commands and close tabs that fail to open
+- **logs**: keep journal records with Unicode separators and concurrent pruning
+- **cache**: wait for running queries on close and purge expired rows while open
+
+### Refactor
+
+- **sources**: share the review page reader
+
 ## v0.11.1 (2026-12-22)
 
 ### Fix

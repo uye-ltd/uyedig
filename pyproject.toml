@@ -1,7 +1,7 @@
 # PROJECT ----------------------------------------------------------------------
 [project]
 name = "uyedig"
-version = "0.11.1"
+version = "0.11.2"
 description = "Collect what open sources know about a track or album: texts, credits, relations, version identity and listening links"
 authors = [
     { name = "Igor Lashkov", email = "rwrotson@yandex.ru" },
