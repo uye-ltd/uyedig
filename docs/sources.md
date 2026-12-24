@@ -425,11 +425,14 @@ tier cap, an optional derived session, and the selectors to wait for.
 Nothing is global: a source without a policy still sends only bare GETs,
 and API requests continue to use httpx.
 
-Every checked-in HTML policy stops at tier 3. TRAWL 2.0.0 runs tier 1 as
-plain HTTP, tier 2 as a browser with the cached session, tier 3 as a
-fresh browser, and tier 4 as residential-proxy escalation; a headful
-browser is chosen inside the browser tiers when the service meets
-DataDome. Tier 4 needs a residential proxy and stays an operator decision.
+TRAWL 2.0.0 runs tier 1 as plain HTTP, tier 2 as a browser with the cached
+session, tier 3 as a fresh browser, and tier 4 as residential-proxy
+escalation; a headful browser is chosen inside the browser tiers when the
+service meets DataDome. Beatport, Forced Exposure, AllMusic, Album of the Year, Boomkat,
+Norman Records, Rate Your Music, and WhoSampled may use tier 4, which runs
+only when the service has `RESIDENTIAL_PROXY_URL`. Other policies stop at
+tier 3. Sources with a session cannot use the fallback: TRAWL fixes the proxy
+of a session when it is created.
 
 | Route | Sources | Policy |
 | --- | --- | --- |
