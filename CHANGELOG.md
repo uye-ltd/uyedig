@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.12.0 (2026-12-24)
+
+### Feat
+
+- **sources**: let sources behind an anti-bot wall use TRAWL's proxy tier
+
 ## v0.11.2 (2026-12-23)
 
 ### Fix
