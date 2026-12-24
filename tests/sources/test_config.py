@@ -368,13 +368,26 @@ BROWSER_FIRST = (
 
 POST_ROUTES = ("phonica", "ra", "wfmu", "tracklists")
 
+PROXY_FALLBACK = (
+    "beatport",
+    "forcedexposure",
+    "allmusic",
+    "albumoftheyear",
+    "boomkat",
+    "norman",
+    "rateyourmusic",
+    "whosampled",
+)
+
 
 def test_every_html_adapter_has_an_explicit_trawl_policy() -> None:
     config = LookupConfig()
     policies = {source: config.sources.of(source).trawl for source in HTML_SOURCES}
 
     assert all(policy is not None for policy in policies.values())
-    assert {policy.max_tier for policy in policies.values() if policy is not None} == {3}
+    assert {
+        source: policy.max_tier for source, policy in policies.items() if policy is not None
+    } == {source: 4 if source in PROXY_FALLBACK else 3 for source in HTML_SOURCES}
     assert all(config.sources.of(source).trawl is None for source in ("musicbrainz", "itunes"))
 
 
@@ -414,6 +427,14 @@ def test_post_routes_are_exact_grants(
         policy.session,
         policy.max_tier,
     ) == ("POST", "utf-8", hosts, headers, session, 3)
+
+
+def test_sessions_do_not_ask_for_a_tier_that_trawl_ignores() -> None:
+    config = LookupConfig()
+    for source in HTML_SOURCES:
+        policy = config.sources.of(source).trawl
+        assert policy is not None
+        assert policy.session is None or policy.max_tier == 3
 
 
 def test_get_routes_do_not_grant_a_post_or_a_host() -> None:

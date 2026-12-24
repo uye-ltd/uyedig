@@ -135,8 +135,9 @@ class TrawlPolicy(_Model):
     3 a fresh browser and 4 residential-proxy escalation
     (`packages/tiers/src/orchestrator.ts`). A headful browser is chosen inside the
     browser tiers when the service meets DataDome, so no tier is a headful cap.
-    Every checked-in policy stops at 3: tier 4 needs a residential proxy, which
-    the operator supplies or refuses before a run.
+    Sources behind an anti-bot wall may use tier 4, which runs only when the service
+    has a fallback proxy. Other policies stop at 3, and so do sources with a session,
+    because TRAWL fixes the proxy of a session when it is created.
     """
 
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = Field(
@@ -665,7 +666,7 @@ class BeatportSettings(SourceSettings):
         Escalation.HTTPX,
     )
     # Cloudflare and DataDome: a plain request meets the wall, so start in the browser tiers.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class HardWaxSettings(SourceSettings):
@@ -728,7 +729,7 @@ class ForcedExposureSettings(SourceSettings):
         Escalation.HTTPX,
     )
     # AWS WAF answers a plain request with a challenge or HTTP 403.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class AllMusicSettings(SourceSettings):
@@ -736,7 +737,7 @@ class AllMusicSettings(SourceSettings):
 
     rate: float = _rate(0.5)
     # A documented challenge fronts the catalogue; a licensed route is the fallback.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class AlbumOfTheYearSettings(SourceSettings):
@@ -753,7 +754,7 @@ class AlbumOfTheYearSettings(SourceSettings):
     browser_headless: bool | None = _headless(default=False)
     browser_hidden: bool | None = _hidden(default=True)
     # A Turnstile challenge and written authorization gate the catalogue.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class PhonicaSettings(SourceSettings):
@@ -781,7 +782,7 @@ class BoomkatSettings(SourceSettings):
     browser_headless: bool | None = _headless(default=False)
     browser_hidden: bool | None = _hidden(default=True)
     # The storefront has a documented Cloudflare challenge.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class NormanSettings(SourceSettings):
@@ -792,7 +793,7 @@ class NormanSettings(SourceSettings):
     browser_headless: bool | None = _headless(default=False)
     browser_hidden: bool | None = _hidden(default=True)
     # The storefront has a documented challenge.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class PitchforkSettings(SourceSettings):
@@ -858,7 +859,7 @@ class RateYourMusicSettings(SourceSettings):
     rate: float = _rate(0.5)
     html_transports: Transports = _transports(Escalation.BROWSER)
     # The Sonemic challenge fronts both search and release pages.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class WhoSampledSettings(SourceSettings):
@@ -869,7 +870,7 @@ class WhoSampledSettings(SourceSettings):
     browser_headless: bool | None = _headless(default=False)
     browser_hidden: bool | None = _hidden(default=True)
     # Cloudflare fronts the track and sample-detail pages.
-    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=3, skip_http=True)
+    trawl: TrawlPolicy | None = TrawlPolicy(max_tier=4, skip_http=True)
 
 
 class TracklistsSettings(SourceSettings):
