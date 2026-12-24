@@ -20,6 +20,10 @@ class TransportError(SourceError):
     """The request failed before a response arrived."""
 
 
+class TransportTimeoutError(TransportError):
+    """The host accepted no connection or sent no answer in time."""
+
+
 class ResponseTooLargeError(SourceError):
     """The response exceeded the configured size limit."""
 

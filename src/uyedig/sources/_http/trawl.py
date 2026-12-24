@@ -191,7 +191,7 @@ class TrawlFetcher:
     ) -> None:
         self._url = str(settings.trawl_url)
         self._sessions_url = _sessions_url(self._url)
-        self._timeout = settings.timeout
+        self._timeout = settings.remote_timeout or settings.timeout
         self._max_bytes = settings.max_response_bytes
         self._policy = policy
         self._session = (

@@ -31,7 +31,7 @@ class FlareSolverrFetcher:
 
     def __init__(self, settings: HttpSettings, transport: httpx.AsyncBaseTransport | None) -> None:
         self._url = str(settings.flaresolverr_url)
-        self._timeout = settings.timeout
+        self._timeout = settings.remote_timeout or settings.timeout
         self._max_bytes = settings.max_response_bytes
         # The wall-clock deadline in fetch also covers waiting for the browser to start.
         self._client = httpx.AsyncClient(

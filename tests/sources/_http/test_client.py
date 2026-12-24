@@ -727,6 +727,54 @@ async def test_a_retry_that_does_not_fit_the_adapter_budget_reports_the_original
     assert len(setup.server.requests) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "attempts"),
+    [
+        (httpx.ReadTimeout("silent"), 1),
+        (httpx.ConnectTimeout("silent"), 1),
+        (httpx.ReadError("cut"), 3),
+    ],
+)
+async def test_a_timed_out_request_goes_to_the_next_transport_without_retries(
+    failure: httpx.TransportError, attempts: int
+) -> None:
+    setup = Setup(Server([failure]))
+    impersonate = FakeFetcher("impersonate", [page()])
+    setup.fetchers = {Escalation.IMPERSONATE: impersonate}
+
+    async with setup.client(Profile.BROWSER, escalation=Escalation.IMPERSONATE) as client:
+        response = await client.get(URL)
+
+    assert response.status == 200
+    assert len(setup.server.requests) == attempts
+    assert len(impersonate.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_request_is_retried_without_another_transport() -> None:
+    setup = Setup(Server([httpx.ReadTimeout("silent"), httpx.Response(200, json={})]))
+
+    async with setup.client() as client:
+        assert (await client.get(URL)).status == 200
+
+    assert len(setup.server.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_request_is_retried_when_the_remote_step_cannot_carry_it() -> None:
+    setup = Setup(
+        Server([httpx.ReadTimeout("silent"), httpx.Response(200, content=b"<html>ok</html>")]),
+        http={"browser_backend": "trawl"},
+    )
+    client = setup.client(Profile.BROWSER, frozenset({"token"}), escalation=Escalation.BROWSER)
+
+    async with client:
+        assert (await client.get(URL, params={"token": "secret"})).status == 200
+
+    assert len(setup.server.requests) == 2
+
+
 class Slot(asyncio.Semaphore):
     """One remote HTML slot that reports when a request queues for it."""
 

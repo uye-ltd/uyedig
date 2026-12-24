@@ -416,6 +416,10 @@ defaults to `http://127.0.0.1:8191/scrape`.
 
 The backend replaces permitted local browser steps in the HTML chain.
 Use `--html-transport trawl` to select it explicitly for one lookup.
+A remote request may take `http.remote_timeout` seconds, or `http.timeout`
+when it is unset. Set it higher, and `adapter_timeout` with it, when the
+service solves challenges or falls back to a proxy: that takes a minute or
+more, while a direct request that hangs for 15 seconds rarely recovers.
 A request qualifies for the remote step when it is a public HTTP(S) GET
 without credentials, a body, a URL fragment, or an explicit source proxy
 route. A source may also set a `trawl` policy, which grants its exact
@@ -524,7 +528,7 @@ The command keeps a browser session between runs: its profiles default to `profi
 
 By default, with `UYEDIG_HTTP__BROWSER_MASK_HEADLESS=true`, a headless page presents the identity of a windowed browser instead of `HeadlessChrome`; set it to `false` for the browser's own identity as it is. A headed or hidden session of a kept profile writes what its first secure page reports to `uyedig-identity.json` in that profile: the User-Agent, the Client Hint brands and versions, platform, and architecture. A headless session of the same profile and browser gives each of its pages that identity before its first navigation, through `Emulation.setUserAgentOverride`. Without such a file, for example on the first run or with a temporary profile, the browser reads its own identity from a page of its own, `chrome://version/`, and loses the headless tokens: `HeadlessChrome` becomes `Chrome` in the User-Agent and a `HeadlessChromium` brand becomes `Chromium`. The window and the screen are never copied: a headless page keeps its virtual screen of the window size and its scale factor of 1. The User-Agent alone is not enough: an override without the Client Hints sends none, and `--user-agent` leaves the high-entropy ones empty. A kept identity that no longer matches the browser, after an upgrade, is removed and the browser's own is used for that run. Hidden Nodriver keeps the file in `UYEDIG_HTTP__NODRIVER_PROFILE_DIR` although its browser runs on a temporary profile.
 
-All sources share per-host rate limits with jitter, bounded retries with backoff that honours `Retry-After`, a response size cap, and the response cache (`--no-cache` bypasses it).
+All sources share per-host rate limits with jitter, bounded retries with backoff that honours `Retry-After` (a timed-out HTML request goes to the next transport instead, if there is one), a response size cap, and the response cache (`--no-cache` bypasses it).
 
 The Patchright profile path is global: any current or future HTML source that selects the `browser` transport uses the same profile. Concurrent sources do not open that profile twice, because they share one browser and load their pages in parallel; the browser is not closed between requests. Hidden Nodriver is the exception to persistence: it runs on a temporary profile (above). API-only sources do not use a browser profile. A new site's cookies appear in the profile only after that site has been visited. To allow Patchright for every HTML source without selecting a source list, set `UYEDIG_HTTP__ESCALATION='["browser"]'`; each source still keeps its own transport order after this global filter.
 

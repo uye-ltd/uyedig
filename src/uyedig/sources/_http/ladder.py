@@ -271,6 +271,15 @@ class Ladder:
             return self._trawl_skip(request, safe_url)
         return self._bare_skip(request, safe_url)
 
+    def can_fall_back(self, step: Escalation, request: Request, safe_url: str) -> bool:
+        """Whether a later transport can carry the request when this one fails."""
+        if step not in self._steps:
+            return False
+        return any(
+            later not in REMOTE_HTML_STEPS or not self._remote_skip(later, request, safe_url)
+            for later in self._steps[self._steps.index(step) + 1 :]
+        )
+
     async def _try_step(
         self,
         step: Escalation,
