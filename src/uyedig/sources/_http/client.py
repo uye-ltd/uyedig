@@ -394,11 +394,12 @@ class HttpClient:
                 Escalation.FLARESOLVERR: lambda settings, _: FlareSolverrFetcher(
                     settings, resources.transport
                 ),
-                Escalation.TRAWL: lambda _, __: TrawlFetcher(
+                Escalation.TRAWL: lambda _, proxy: TrawlFetcher(
                     self._settings,
                     resources.transport,
                     source=spec.source,
                     policy=settings.trawl,
+                    proxy=proxy,
                 ),
                 **resources.escalations,
             },

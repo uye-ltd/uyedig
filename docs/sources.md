@@ -421,11 +421,14 @@ when it is unset. Set it higher, and `adapter_timeout` with it, when the
 service solves challenges or falls back to a proxy: that takes a minute or
 more, while a direct request that hangs for 15 seconds rarely recovers.
 A request qualifies for the remote step when it is a public HTTP(S) GET
-without credentials, a body, a URL fragment, or an explicit source proxy
-route. A source may also set a `trawl` policy, which grants its exact
-non-GET method, the hosts it may reach, a subset of `Content-Type`,
+without credentials, a body, or a URL fragment. A source may also set a
+`trawl` policy, which grants its exact non-GET method, the hosts it may reach, a subset of `Content-Type`,
 `X-Requested-With`, `Accept-Language`, `Origin` and `Referer` headers, a
 tier cap, an optional derived session, and the selectors to wait for.
+A source with a proxy URL of its own sends it along, and TRAWL reaches the
+site only through that proxy, up to tier 3. The address must work from the
+TRAWL service. A source set to `direct`, a host on the bypass list, and a
+source with a derived session skip TRAWL when a proxy setting applies.
 Nothing is global: a source without a policy still sends only bare GETs,
 and API requests continue to use httpx.
 
