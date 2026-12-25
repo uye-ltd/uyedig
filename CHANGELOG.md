@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.13.0 (2026-12-25)
+
+### Feat
+
+- **http**: send a source's own proxy along to TRAWL (#29)
+- **http**: give remote HTML requests their own time limit (#27)
+
 ## v0.12.0 (2026-12-24)
 
 ### Feat
