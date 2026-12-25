@@ -11,12 +11,15 @@ from uyedig.sources._http import (
     Request,
     ResponseTooLargeError,
     TransportError,
+    TransportTimeoutError,
 )
 from uyedig.sources._http import client as client_module
 
 
 class FakeRequestsError(Exception):
-    pass
+    def __init__(self, message: str, code: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -37,6 +40,8 @@ class FakeSession:
         self.calls.append((method, url, kwargs))
         if url.endswith("/fail"):
             raise FakeRequestsError("handshake failed")
+        if url.endswith("/silent"):
+            raise FakeRequestsError("Operation timed out", 28)
         return FakeCurlResponse(
             url,
             200,
@@ -96,8 +101,11 @@ async def test_impersonated_request(sessions: list[FakeSession]) -> None:
 async def test_failures_and_size_limit(sessions: list[FakeSession]) -> None:
     fetcher = ImpersonateFetcher(timeout=5, max_bytes=3)
 
-    with pytest.raises(TransportError, match="FakeRequestsError: handshake failed"):
+    with pytest.raises(TransportError, match="FakeRequestsError: handshake failed") as raised:
         await fetcher.fetch(Request("GET", "https://x/fail"))
+    assert type(raised.value) is TransportError
+    with pytest.raises(TransportTimeoutError, match="FakeRequestsError: Operation timed out"):
+        await fetcher.fetch(Request("GET", "https://x/silent"))
     with pytest.raises(ResponseTooLargeError):
         await fetcher.fetch(Request("GET", "https://x/ok"))
 

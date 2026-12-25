@@ -9,11 +9,15 @@ from uyedig.sources._http.messages import (
     Response,
     ResponseTooLargeError,
     TransportError,
+    TransportTimeoutError,
     install_command,
     lower_headers,
 )
 from uyedig.sources._http.profiles import CHROME, BrowserIdentity
 from uyedig.sources.config import DIRECT
+
+# libcurl's CURLE_OPERATION_TIMEDOUT, for connecting and for reading.
+_TIMED_OUT = 28
 
 if TYPE_CHECKING:
     from curl_cffi.requests import AsyncSession
@@ -71,7 +75,9 @@ class ImpersonateFetcher:
                 proxies={} if direct else None,
             )
         except RequestsError as error:
-            raise TransportError(f"{type(error).__name__}: {error}") from error
+            timed_out = getattr(error, "code", None) == _TIMED_OUT
+            kind = TransportTimeoutError if timed_out else TransportError
+            raise kind(f"{type(error).__name__}: {error}") from error
         if len(response.content) > self._max_bytes:
             raise ResponseTooLargeError(f"response is larger than {self._max_bytes} bytes")
         return Response(

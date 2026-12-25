@@ -271,6 +271,11 @@ class HttpSettings(_Model):
     """HTTP behaviour shared by all adapters."""
 
     timeout: float = Field(default=15.0, gt=0, description="Seconds per HTTP request")
+    remote_timeout: float | None = Field(
+        default=None,
+        gt=0,
+        description="Seconds per request through TRAWL or FlareSolverr; timeout when unset",
+    )
     contact: str = Field(
         default=DEFAULT_CONTACT,
         description="URL or e-mail address sent in the User-Agent of API requests",

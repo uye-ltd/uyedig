@@ -24,6 +24,7 @@ from .messages import (
     Response,
     ResponseTooLargeError,
     TransportError,
+    TransportTimeoutError,
     redact,
 )
 from .nodriver import NodriverFetcher
@@ -67,6 +68,7 @@ __all__ = [
     "ResponseTooLargeError",
     "RetryPolicy",
     "TransportError",
+    "TransportTimeoutError",
     "api_headers",
     "browser_headers",
     "cache_key",

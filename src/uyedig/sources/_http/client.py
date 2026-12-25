@@ -40,6 +40,7 @@ from uyedig.sources._http.messages import (
     Request,
     Response,
     TransportError,
+    TransportTimeoutError,
     redact,
 )
 from uyedig.sources._http.nodriver import NodriverFetcher
@@ -884,6 +885,8 @@ class HttpClient:
 
         A retry that would start after the adapter's timeout is not waited for: a 429 with
         a usable Retry-After raises `RateLimitedError`, anything else ends as it is.
+        A timeout is not retried while another transport is left: a host that keeps one
+        waiting would use up the time of all the others.
         """
         rng = self._resources.rng
         attempt = 0
@@ -897,6 +900,10 @@ class HttpClient:
                     step in REMOTE_HTML_STEPS
                     or attempt >= self._policy.retries
                     or _exceeds_adapter_time(delay)
+                    or (
+                        isinstance(error, TransportTimeoutError)
+                        and self._ladder.can_fall_back(step, request, safe_url)
+                    )
                 ):
                     raise
                 trace(logger, TraceEvent.HTTP_RETRY, url=safe_url, error=str(error), delay_s=delay)

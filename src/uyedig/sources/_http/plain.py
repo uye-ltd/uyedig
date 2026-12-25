@@ -10,6 +10,7 @@ from uyedig.sources._http.messages import (
     Response,
     ResponseTooLargeError,
     TransportError,
+    TransportTimeoutError,
     lower_headers,
 )
 from uyedig.sources.config import DIRECT
@@ -125,6 +126,8 @@ class HttpxFetcher:
                     content=b"".join(chunks),
                     headers=lower_headers(response.headers),
                 )
+        except httpx.TimeoutException as error:
+            raise TransportTimeoutError(f"{type(error).__name__}: {error}") from error
         except (httpx.RequestError, httpx.InvalidURL) as error:
             raise TransportError(f"{type(error).__name__}: {error}") from error
 
