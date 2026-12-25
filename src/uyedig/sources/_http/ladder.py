@@ -263,9 +263,18 @@ class Ladder:
             reason = "the request body encoding is not in the source's TRAWL policy"
         return reason
 
+    def _trawl_takes_proxy(self, step: Escalation, request: Request) -> bool:
+        """Whether TRAWL can use the source's proxy; it fixes that of a session on creation."""
+        return (
+            step is Escalation.TRAWL
+            and self._proxy != DIRECT
+            and not bypassed(urlsplit(request.url).hostname or "", self._settings.proxy_bypass)
+            and (self._trawl is None or self._trawl.session is None)
+        )
+
     def _remote_skip(self, step: Escalation, request: Request, safe_url: str) -> str:
         """Return why a remote step cannot carry the request, or an empty string."""
-        if self._proxy is not None:
+        if self._proxy is not None and not self._trawl_takes_proxy(step, request):
             return "the source has an explicit proxy route"
         if step is Escalation.TRAWL:
             return self._trawl_skip(request, safe_url)

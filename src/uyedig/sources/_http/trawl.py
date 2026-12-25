@@ -14,7 +14,7 @@ from uyedig.core import RateLimitedError, TraceEvent, trace
 from uyedig.sources._http.messages import RemoteTrace, Request, Response, TransportError
 from uyedig.sources._http.remote import read_envelope, remote_budget
 from uyedig.sources._http.retry import parse_retry_after
-from uyedig.sources.config import HttpSettings, TrawlPolicy
+from uyedig.sources.config import DIRECT, HttpSettings, TrawlPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -188,12 +188,14 @@ class TrawlFetcher:
         *,
         source: str,
         policy: TrawlPolicy | None,
+        proxy: str | None = None,
     ) -> None:
         self._url = str(settings.trawl_url)
         self._sessions_url = _sessions_url(self._url)
         self._timeout = settings.remote_timeout or settings.timeout
         self._max_bytes = settings.max_response_bytes
         self._policy = policy
+        self._proxy = None if proxy == DIRECT else proxy
         self._session = (
             _session_id(source, policy.session)
             if policy is not None and policy.session is not None
@@ -243,6 +245,10 @@ class TrawlFetcher:
             payload["headers"] = dict(request.headers)
         if self._policy is not None:
             payload |= _policy_fields(self._policy)
+        if self._proxy is not None:
+            # Every tier takes this proxy, so tier 4 would only repeat tier 3.
+            payload["proxy"] = self._proxy
+            payload["maxTier"] = min(3, self._policy.max_tier if self._policy is not None else 3)
         if self._session is not None:
             payload["sessionId"] = self._session
         return payload

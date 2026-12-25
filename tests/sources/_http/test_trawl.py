@@ -24,6 +24,7 @@ from uyedig.sources._http.messages import TransportError
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "trawl"
 _URL = "http://smoke.boomkat.com:8080/products/"
+_PROXY = "http://proxy.example:3128"
 _TRAWL = "http://127.0.0.1:8191/scrape"
 _SESSIONS = "http://127.0.0.1:8191/sessions"
 
@@ -37,6 +38,8 @@ def _client(  # noqa: PLR0913 -- the parts of one test client
     profile: Profile = Profile.BROWSER,
     spec_headers: Mapping[str, str] | None = None,
     no_policy: bool = False,
+    proxy: str | None = None,
+    bypass: tuple[str, ...] = (),
 ) -> HttpClient:
     source_settings: dict[str, object] = {"rate": 10000}
     if profile is Profile.BROWSER:
@@ -45,9 +48,15 @@ def _client(  # noqa: PLR0913 -- the parts of one test client
         source_settings["trawl"] = None
     if trawl is not None:
         source_settings["trawl"] = trawl
+    if proxy is not None:
+        source_settings["proxy"] = proxy
     config = LookupConfig.model_validate(
         {
-            "http": {"browser_backend": "trawl", "max_response_bytes": 1024},
+            "http": {
+                "browser_backend": "trawl",
+                "max_response_bytes": 1024,
+                "proxy_bypass": bypass,
+            },
             "sources": {source: source_settings},
         }
     )
@@ -855,3 +864,44 @@ async def test_a_get_policy_default_sends_its_tier_and_page_wait(
     assert payload["maxTier"] == 3
     assert "method" not in payload
     assert {name: payload[name] for name in expected} == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("trawl", "no_policy", "tier"),
+    [(None, True, 3), ({"max_tier": 4}, False, 3), ({"max_tier": 2}, False, 2)],
+)
+async def test_trawl_takes_the_proxy_of_the_source(
+    trawl: Mapping[str, object] | None, no_policy: bool, tier: int
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return _page()
+
+    transport = httpx.MockTransport(handle)
+    async with _client(transport, trawl=trawl, no_policy=no_policy, proxy=_PROXY) as client:
+        await client.get(_URL + "html")
+
+    [request] = requests
+    sent = json.loads(request.content)
+    assert (sent["proxy"], sent["maxTier"]) == (_PROXY, tier)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("proxy", "bypass", "trawl"),
+    [
+        ("direct", (), None),
+        (_PROXY, (httpx.URL(_URL).host,), None),
+        (_PROXY, (), {"session": "search", "max_tier": 3}),
+    ],
+)
+async def test_trawl_is_skipped_when_it_cannot_keep_the_route_of_the_source(
+    proxy: str, bypass: tuple[str, ...], trawl: Mapping[str, object] | None
+) -> None:
+    transport = httpx.MockTransport(lambda _: pytest.fail("unexpected I/O"))
+    async with _client(transport, proxy=proxy, bypass=bypass, trawl=trawl) as client:
+        with pytest.raises(TransportError, match="explicit proxy route"):
+            await client.get(_URL + "html")
